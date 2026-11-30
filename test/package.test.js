@@ -78,23 +78,28 @@ test('pinned containers always get the first rows, in pin order, whatever they a
   assert.equal(names(CW.summarize(many(), use(), { pinned: ['gone', 'g'] })), JSON.stringify(['g', 'b', 'c', 'f', 'd']), 'a pin that no longer exists is skipped');
 });
 
-test('muted containers do not count or show, unless pinned; a stopped-on-purpose one no longer makes the card yellow', () => {
+test('muted containers raise no alert and are not counted but stay listed by usage; hidden ones are gone entirely', () => {
   const { CW } = load();
-  const list = [c('a', RUN), c('off', EXIT(0)), c('bad', EXIT(1))];
-  assert.equal(CW.headline(CW.summarize(list, [])), '1 container needs attention');
-  const m = CW.summarize(list, [{ name: 'a', cpu: 1, memory: 1e6 }], { muted: ['off', 'bad'] });
-  assert.equal(m.tone, 'ok'); assert.equal(CW.headline(m), 'All 1 running'); assert.equal(names(m), JSON.stringify(['a']), 'muted rows are not listed');
-  assert.equal(names(CW.summarize(list, [], { muted: ['off'], pinned: ['off'] })), JSON.stringify(['off', 'bad']), 'a pinned muted one is listed but still not counted');
-  assert.equal(CW.summarize(list, [], { muted: ['off'] }).names.length, 3, 'the settings list still has every container');
+  const list = [c('a', RUN), c('off', EXIT(0)), c('bad', EXIT(1)), c('hog', RUN)];
+  const res = [{ name: 'a', cpu: 1, memory: 1e6, memoryPercent: 1 }, { name: 'hog', cpu: 99, memory: 1e6, memoryPercent: 1 }];
+  assert.equal(CW.headline(CW.summarize(list, res)), '1 container needs attention');
+  const m = CW.summarize(list, res, { muted: ['off', 'bad', 'hog'] });
+  assert.equal(m.tone, 'ok'); assert.equal(CW.headline(m), 'All 1 running'); assert.equal(m.hot, 0);
+  assert.equal(JSON.stringify(m.rows.map((r) => r.name)), JSON.stringify(['hog', 'a']), 'a muted running one is still listed, with no alert color');
+  assert.equal(m.rows[0].cpuLevel, 'ok');
+  const h = CW.summarize(list, res, { hidden: ['off', 'bad', 'hog'], pinned: ['hog'] });
+  assert.equal(CW.headline(h), 'All 1 running'); assert.equal(JSON.stringify(h.rows.map((r) => r.name)), JSON.stringify(['a']), 'hidden is never shown, even when pinned');
+  assert.equal(h.names.length, 4, 'the settings list still has every container');
+  assert.equal(CW.prefs({ pinned: ['x', 'y'], hidden: ['y'] }).pinned.length, 1, 'hiding wins over pinning');
 });
 
 test('settings: the dialog reflects the choices and reads them back, keeping the pin order', () => {
   const { CW } = load();
   const html = CW.settingsHtml(['a', '<b>'], { sort: 'memory', pinned: ['a'], muted: ['<b>'] });
-  assert.doesNotMatch(html, /data-pin="<b>/); assert.match(html, /value="memory" checked/); assert.match(html, /data-pin="a" checked/); assert.match(html, /data-mute="&lt;b&gt;" checked/);
-  const fake = (sel) => ({ 'input[data-pin]:checked': [{ getAttribute: () => 'z' }, { getAttribute: () => 'a' }], 'input[name=cw-sort]:checked': [{ value: 'name' }], 'input[data-mute]:checked': [] }[sel] || []);
+  assert.doesNotMatch(html, /data-pin="<b>/); assert.match(html, /value="memory" checked/); assert.match(html, /data-pin="a" checked/); assert.match(html, /data-mute="&lt;b&gt;" checked/); assert.match(html, /data-hide="a"/); assert.match(html, /<th[^>]*>Hide<\/th>/);
+  const fake = (sel) => ({ 'input[data-pin]:checked': [{ getAttribute: () => 'z' }, { getAttribute: () => 'a' }], 'input[name=cw-sort]:checked': [{ value: 'name' }], 'input[data-mute]:checked': [], 'input[data-hide]:checked': [{ getAttribute: () => 'q' }] }[sel] || []);
   const r = CW.readSettings({ querySelectorAll: fake }, { pinned: ['a'] });
-  assert.equal(r.sort, 'name'); assert.equal(JSON.stringify(r.pinned), JSON.stringify(['a', 'z']), 'old pins keep their place, new ones go last'); assert.equal(r.muted.length, 0);
+  assert.equal(r.sort, 'name'); assert.equal(JSON.stringify(r.pinned), JSON.stringify(['a', 'z']), 'old pins keep their place, new ones go last'); assert.equal(r.muted.length, 0); assert.equal(r.hidden[0], 'q');
 });
 
 test('watermarks: levels, clamping, and a container that runs hot is listed and counted without being a problem', () => {
