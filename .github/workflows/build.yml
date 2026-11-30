@@ -55,7 +55,7 @@ jobs:
           mkdir chk && tar -xf dist/*.spk -C chk && tar -xzf chk/package.tgz -C chk
           grep -q '^package="container-manager-widget"' chk/INFO
           test -f chk/app/config && test -f chk/app/container-widget.js
-          docker run --rm -v "$PWD/chk:/c" node:22-bookworm node --check /c/app/dark-mode.js
+          docker run --rm -v "$PWD/chk:/c" node:22-bookworm node --check /c/app/container-widget.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spk
