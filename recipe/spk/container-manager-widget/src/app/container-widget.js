@@ -22,35 +22,36 @@
     // purpose); and containers that are not shown or counted at all ("hidden").
     CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name", newest: "Newest"};   // newest: most recently started first
     CW.ROWS = 5;
-    // Watermarks, in percent of the NAS (CPU, and memory as a share of its RAM): past "warn" a figure turns amber, past "high" red,
-    // and a container past "high" is listed (and counted) like one that needs attention, though it is running fine.
-    CW.DEFAULTS = {cpuWarn: 50, cpuHigh: 80, memWarn: 25, memHigh: 50};
+    // Watermarks: past "warn" a figure turns amber, past "high" red, and a container past "high" is listed (and counted) like one
+    // that needs attention, though it is running fine. CPU is in percent of the NAS, memory in MB (what the card shows).
+    CW.DEFAULTS = {cpuWarn: 50, cpuHigh: 80, memWarn: 1024, memHigh: 2048};
+    CW.LIMITS = {cpu: [1, 100], mem: [1, 1048576]};
     CW.prefs = function (raw) {
         var names = function (a) { return Array.isArray(a) ? a.filter(function (n) { return typeof n === "string" && n; }).slice(0, 50) : []; };
         raw = raw && typeof raw === "object" ? raw : {};
         var out = {sort: CW.SORTS[raw.sort] ? raw.sort : "cpu", pinned: names(raw.pinned), muted: names(raw.muted), hidden: names(raw.hidden)};
-        out.pinned = out.pinned.filter(function (n) { return out.hidden.indexOf(n) < 0; });   // hiding wins over pinning
+        out.pinned = out.pinned.filter(function (n) { return out.hidden.indexOf(n) < 0; }).slice(0, CW.ROWS);   // hiding wins over pinning; a pin is a row
         ["cpu", "mem"].forEach(function (m) {
-            var warn = Math.round(Number(raw[m + "Warn"])), high = Math.round(Number(raw[m + "High"]));
-            if (!(warn >= 1 && warn <= 100)) { warn = CW.DEFAULTS[m + "Warn"]; }
-            if (!(high >= 1 && high <= 100)) { high = CW.DEFAULTS[m + "High"]; }
+            var lim = CW.LIMITS[m], warn = Math.round(Number(raw[m + "Warn"])), high = Math.round(Number(raw[m + "High"]));
+            if (!(warn >= lim[0] && warn <= lim[1])) { warn = CW.DEFAULTS[m + "Warn"]; }
+            if (!(high >= lim[0] && high <= lim[1])) { high = CW.DEFAULTS[m + "High"]; }
             out[m + "Warn"] = Math.min(warn, high); out[m + "High"] = Math.max(warn, high);
         });
         return out;
     };
     CW.level = function (value, warn, high) { return value >= high ? "high" : (value >= warn ? "warn" : "ok"); };
 
-    // The last few readings of each container, kept while the page is open, for the little graphs
+    // The last few CPU readings of each container, kept while the page is open, for the little graphs
     CW.HISTORY = 30;
     CW.hist = {};
     CW.record = function (resources) {
         var seen = {};
         (resources || []).forEach(function (r) {
             if (!r || !r.name) { return; }
-            var h = CW.hist[r.name] || (CW.hist[r.name] = {cpu: [], mem: []});
+            var h = CW.hist[r.name] || (CW.hist[r.name] = {cpu: []});
             seen[r.name] = 1;
-            h.cpu.push(Number(r.cpu) || 0); h.mem.push(Number(r.memoryPercent) || 0);
-            if (h.cpu.length > CW.HISTORY) { h.cpu.shift(); h.mem.shift(); }
+            h.cpu.push(Number(r.cpu) || 0);
+            if (h.cpu.length > CW.HISTORY) { h.cpu.shift(); }
         });
         Object.keys(CW.hist).forEach(function (n) { if (!seen[n]) { delete CW.hist[n]; } });
     };
@@ -78,7 +79,10 @@
     CW.summarize = function (containers, resources, prefs, hist, now) {
         prefs = CW.prefs(prefs); hist = hist || {}; out_now = now || Date.now();
         var out_now, use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, attention: [], hotRows: [], busiest: [], rows: [], names: []};
-        (resources || []).forEach(function (r) { if (r && r.name) { use[r.name] = r; } });
+        (resources || []).forEach(function (r) {
+            if (r && r.name) { use[r.name] = r; }
+            if (r && r.memoryPercent > 0 && r.memory > 0) { out.totalMem = Math.max(out.totalMem || 0, r.memory / (r.memoryPercent / 100)); }   // the NAS's RAM, as the percent implies
+        });
         (containers || []).forEach(function (c) {
             var kind = CW.classify(c), tone = CW.tone(kind), row = {name: String(c.name || ""), kind: kind, tone: tone, status: String(c.up_status || "")};
             out.names.push(row.name); byName[row.name] = row;
@@ -86,9 +90,9 @@
             if (kind === "running" || kind === "unhealthy" || kind === "paused") { row.started = st > 0 ? st : 0; }
             if (u && (kind === "running" || kind === "unhealthy")) {
                 row.cpu = Number(u.cpu) || 0; row.memory = Number(u.memory) || 0; row.memPct = Number(u.memoryPercent) || 0;
-                row.cpuLevel = CW.level(row.cpu, prefs.cpuWarn, prefs.cpuHigh); row.memLevel = CW.level(row.memPct, prefs.memWarn, prefs.memHigh);
+                row.cpuLevel = CW.level(row.cpu, prefs.cpuWarn, prefs.cpuHigh); row.memLevel = CW.level(row.memory / 1048576, prefs.memWarn, prefs.memHigh);
                 row.hot = row.cpuLevel === "high" || row.memLevel === "high";
-                row.cpuHist = (hist[row.name] || {}).cpu || []; row.memHist = (hist[row.name] || {}).mem || [];
+                row.cpuHist = (hist[row.name] || {}).cpu || [];
             }
             row.pinned = prefs.pinned.indexOf(row.name) >= 0;
             if (prefs.hidden.indexOf(row.name) >= 0) { row.hidden = true; return; }   // gone from the card entirely
@@ -159,7 +163,7 @@
     var ROW = "display:flex;align-items:center;gap:8px;height:22px;font-size:12px;white-space:nowrap;";
     var GEAR = "<span data-act=\"settings\" ext:qtip=\"Customize Widget\" style=\"flex:none;margin-left:auto;padding:0 2px;font-size:15px;opacity:.7;cursor:pointer;\">&#9881;</span>";
     // a small line of the last readings; the line takes the color of the latest level, and the watermarks are drawn when in range
-    var LEVEL_TONE = {ok: "ok", warn: "warn", high: "bad"}, SPARK_W = 30, SPARK_H = 12;
+    var LEVEL_TONE = {ok: "ok", warn: "warn", high: "bad"}, SPARK_W = 56, SPARK_H = 14;
     CW.spark = function (values, floor, level, warn, high) {
         var v = (values || []).slice(-CW.HISTORY);
         if (v.length < 2) { return "<span style=\"flex:none;width:" + SPARK_W + "px;\"></span>"; }
@@ -182,7 +186,7 @@
         if (r.cpu !== undefined) {
             var fg = function (level) { return level === "ok" ? "opacity:.8;" : "font-weight:bold;color:" + TONES[LEVEL_TONE[level]].dot + ";"; };
             tail = CW.spark(r.cpuHist, 5, r.cpuLevel, p.cpuWarn, p.cpuHigh) + "<span style=\"" + NUM + "width:34px;" + fg(r.cpuLevel) + "\">" + esc(CW.cpu(r.cpu)) + "</span>" +
-                CW.spark(r.memHist, 2, r.memLevel, p.memWarn, p.memHigh) + "<span style=\"" + NUM + "width:50px;" + fg(r.memLevel) + "\">" + esc(CW.memory(r.memory)) + "</span>";
+                "<span style=\"" + NUM + "width:56px;" + fg(r.memLevel) + "\">" + esc(CW.memory(r.memory)) + "</span>";
         } else { tail = "<span style=\"flex:none;color:" + rt.fg + ";\">" + esc(r.kind) + "</span>"; }
         // a pinned row is set in: a soft background and an accent bar on its left edge, so the graphs keep their room
         var inset = r.pinned ? "margin:0 -5px;padding:0 5px;border-radius:4px;background:rgba(128,150,255,.2);box-shadow:inset 3px 0 0 rgba(128,160,255,.95);" : "";
@@ -204,19 +208,33 @@
 
     // ---- the settings dialog body ---------------------------------------------------------------------------------------
     // A track in three zones for a pair of watermarks: green up to the amber one, amber up to the red one, red above
-    CW.trackBg = function (warn, high) {
-        return "linear-gradient(to right,#3ac569 0," + warn + "%,#f0ad2e " + warn + "%," + high + "%,#e5484d " + high + "%,#e5484d 100%)";
+    CW.trackBg = function (warn, high, max) {
+        max = max || 100;
+        var w = Math.min(100, warn / max * 100).toFixed(1).replace(/\.0$/, ""), h = Math.min(100, high / max * 100).toFixed(1).replace(/\.0$/, "");
+        return "linear-gradient(to right,#3ac569 0," + w + "%,#f0ad2e " + w + "%," + h + "%,#e5484d " + h + "%,#e5484d 100%)";
     };
-    // keeps the two handles in order, redraws the zones and the figures; the handle just moved wins
-    CW.syncSliders = function (root, moved) {
+    // the slider range of memory: the NAS's RAM in whole GB, in MB (16 GB until it is known)
+    CW.memMax = function (totalBytes) { return totalBytes > 0 ? Math.max(1, Math.ceil(totalBytes / 1073741824)) * 1024 : 16384; };
+    // keeps the two handles in order, redraws the zones and the typed figures; the handle just moved wins
+    CW.syncSliders = function (root, moved, typing) {
         ["cpu", "mem"].forEach(function (m) {
             var lo = root.querySelector("input[data-th=" + m + "Warn]"), hi = root.querySelector("input[data-th=" + m + "High]");
             if (!lo || !hi) { return; }
+            var top = Number(lo.getAttribute("data-max")) || 100;
+            lo.max = hi.max = Math.max(top, Number(lo.value), Number(hi.value));   // a typed figure beyond the range stretches it
             if (Number(lo.value) > Number(hi.value)) { if (moved === lo) { lo.value = hi.value; } else { hi.value = lo.value; } }
-            var track = root.querySelector("[data-track=" + m + "]"), out = root.querySelector("[data-figures=" + m + "]");
-            if (track) { track.style.background = CW.trackBg(Number(lo.value), Number(hi.value)); }
-            if (out) { out.innerHTML = "<span style=\"color:#f0ad2e\">" + lo.value + "%</span> &nbsp;&middot;&nbsp; <span style=\"color:#e5484d\">" + hi.value + "%</span>"; }
+            var track = root.querySelector("[data-track=" + m + "]");
+            if (track) { track.style.background = CW.trackBg(Number(lo.value), Number(hi.value), Number(lo.max)); }
+            [lo, hi].forEach(function (sl) {
+                var num = root.querySelector("input[data-num=" + sl.getAttribute("data-th") + "]");
+                if (num && num !== typing) { num.value = sl.value; }
+            });
         });
+    };
+    // the pin limit: with all five rows pinned, the other Pin boxes are off
+    CW.limitPins = function (root) {
+        var boxes = Array.prototype.slice.call(root.querySelectorAll("input[data-pin]")), n = boxes.filter(function (b) { return b.checked; }).length;
+        boxes.forEach(function (b) { b.disabled = !b.checked && n >= CW.ROWS; b.title = b.disabled ? "The card has " + CW.ROWS + " rows, all pinned. Unpin one first." : ""; });
     };
     var DLG_CSS = ".cw-dlg{--cw-accent:#4f8cff;padding:14px 16px 16px;font-size:12.5px;line-height:1.35}" +
         ".cw-dlg .cw-sec{background:rgba(128,128,128,.1);border:1px solid rgba(128,128,128,.22);border-radius:10px;padding:10px 12px;margin-bottom:12px}" +
@@ -237,7 +255,12 @@
         ".cw-dlg .cw-range input::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:14px;height:14px;margin-top:4px;border-radius:50%;background:#fff;border:2px solid var(--cw-thumb,#888);box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:pointer}" +
         ".cw-dlg .cw-range input::-moz-range-thumb{pointer-events:auto;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid var(--cw-thumb,#888);cursor:pointer}" +
         ".cw-dlg .cw-range input[data-th$=Warn]{--cw-thumb:#f0ad2e}.cw-dlg .cw-range input[data-th$=High]{--cw-thumb:#e5484d}" +
-        ".cw-dlg .cw-fig{width:92px;text-align:right;font-family:Monaco,Consolas,monospace;font-size:11.5px}" +
+        ".cw-dlg .cw-fig{display:flex;align-items:center;gap:4px;font-size:11.5px}" +
+        ".cw-dlg .cw-fig input{width:54px;padding:2px 4px;border-radius:5px;border:1.5px solid;background:rgba(128,128,128,.12);color:inherit;font:inherit;font-family:Monaco,Consolas,monospace;text-align:right}" +
+        ".cw-dlg .cw-fig input[data-num$=Warn]{border-color:#f0ad2e}.cw-dlg .cw-fig input[data-num$=High]{border-color:#e5484d}" +
+        ".cw-dlg .cw-fig i{font-style:normal;opacity:.6;width:18px}" +
+        ".cw-dlg .cw-reset{border:0;background:none;color:var(--cw-accent);cursor:pointer;font-size:11.5px;padding:0 2px}" +
+        ".cw-dlg td input[type=checkbox]:disabled{opacity:.35;cursor:not-allowed}" +
         ".cw-dlg .cw-note{margin:6px 0 0;opacity:.65;font-size:11.5px}" +
         ".cw-dlg .cw-list{max-height:340px;overflow:auto;border-radius:6px}" +
         ".cw-dlg table{border-collapse:collapse;width:100%;table-layout:fixed}" +
@@ -246,28 +269,32 @@
         ".cw-dlg td{padding:5px 4px;text-align:center;border-bottom:1px solid rgba(128,128,128,.2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
         ".cw-dlg tbody tr:hover{background:rgba(128,150,255,.12)}" +
         ".cw-dlg td input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--cw-accent);cursor:pointer}";
-    CW.settingsHtml = function (names, prefs) {
+    CW.settingsHtml = function (names, prefs, totalMem) {
         prefs = CW.prefs(prefs);
         var sorts = Object.keys(CW.SORTS).map(function (k) {
             return "<label><input type=\"radio\" name=\"cw-sort\" value=\"" + k + "\"" + (prefs.sort === k ? " checked" : "") + "><span>" + esc(CW.SORTS[k]) + "</span></label>";
         }).join("");
+        var max = { cpu: 100, mem: CW.memMax(totalMem) }, unit = { cpu: "%", mem: " MB" };
         var slider = function (label, m) {
-            return "<div class=\"cw-row\"><b>" + label + "</b><div class=\"cw-range\"><div class=\"cw-track\" data-track=\"" + m + "\" style=\"background:" + CW.trackBg(prefs[m + "Warn"], prefs[m + "High"]) + "\"></div>" +
-                "<input type=\"range\" min=\"1\" max=\"100\" data-th=\"" + m + "Warn\" value=\"" + prefs[m + "Warn"] + "\">" +
-                "<input type=\"range\" min=\"1\" max=\"100\" data-th=\"" + m + "High\" value=\"" + prefs[m + "High"] + "\"></div><div class=\"cw-fig\" data-figures=\"" + m + "\"></div></div>";
+            var step = 1;
+            return "<div class=\"cw-row\"><b>" + label + "</b><div class=\"cw-range\"><div class=\"cw-track\" data-track=\"" + m + "\" style=\"background:" + CW.trackBg(prefs[m + "Warn"], prefs[m + "High"], max[m]) + "\"></div>" +
+                "<input type=\"range\" min=\"1\" max=\"" + max[m] + "\" step=\"" + step + "\" data-max=\"" + max[m] + "\" data-th=\"" + m + "Warn\" value=\"" + prefs[m + "Warn"] + "\" title=\"Amber from here\">" +
+                "<input type=\"range\" min=\"1\" max=\"" + max[m] + "\" step=\"" + step + "\" data-max=\"" + max[m] + "\" data-th=\"" + m + "High\" value=\"" + prefs[m + "High"] + "\" title=\"Red from here\"></div>" +
+                "<div class=\"cw-fig\"><input type=\"number\" min=\"1\" data-num=\"" + m + "Warn\" value=\"" + prefs[m + "Warn"] + "\" title=\"Amber from here\"><input type=\"number\" min=\"1\" data-num=\"" + m + "High\" value=\"" + prefs[m + "High"] + "\" title=\"Red from here\">" +
+                "<i>" + unit[m].trim() + "</i><button type=\"button\" class=\"cw-reset\" data-reset=\"" + m + "\" title=\"Back to " + CW.DEFAULTS[m + "Warn"] + " and " + CW.DEFAULTS[m + "High"] + unit[m] + "\">Reset</button></div></div>";
         };
         var box = function (kind, n, on) { return "<td><input type=\"checkbox\" data-" + kind + "=\"" + esc(n) + "\"" + (on ? " checked" : "") + "></td>"; };
         var rows = names.map(function (n) {
-            return "<tr><td ext:qtip=\"" + esc(n) + "\">" + esc(n) + "</td>" + box("pin", n, prefs.pinned.indexOf(n) >= 0) + box("mute", n, prefs.muted.indexOf(n) >= 0) + box("hide", n, prefs.hidden.indexOf(n) >= 0) + "</tr>";
+            return "<tr><td title=\"" + esc(n) + "\">" + esc(n) + "</td>" + box("pin", n, prefs.pinned.indexOf(n) >= 0) + box("mute", n, prefs.muted.indexOf(n) >= 0) + box("hide", n, prefs.hidden.indexOf(n) >= 0) + "</tr>";
         }).join("");
         return "<div class=\"cw-dlg\"><style>" + DLG_CSS + "</style>" +
             "<div class=\"cw-sec\"><h4>Order the rest by</h4><div class=\"cw-seg\">" + sorts + "</div></div>" +
             "<div class=\"cw-sec\"><h4>Highlight when usage passes</h4>" + slider("CPU", "cpu") + slider("Memory", "mem") +
-            "<p class=\"cw-note\">Percent of the NAS. <span style=\"color:#f0ad2e\">Amber</span> handle, then <span style=\"color:#e5484d\">red</span>. A container past red is listed and counted as high usage.</p></div>" +
-            "<div class=\"cw-sec\"><h4>Containers</h4><div class=\"cw-list\"><table><colgroup><col><col style=\"width:56px\"><col style=\"width:56px\"><col style=\"width:56px\"></colgroup>" +
-            "<thead><tr><th>Container</th><th ext:qtip=\"Always listed first, whatever it is doing\">Pin</th>" +
-            "<th ext:qtip=\"Never raises an alert and is not counted, but still listed by usage while running\">Mute</th><th ext:qtip=\"Never shown or counted\">Hide</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
-            "<p class=\"cw-note\">Mute a container you stopped on purpose so it no longer turns the card yellow or red. Hide one you never want to see.</p></div></div>";
+            "<p class=\"cw-note\">CPU in percent of the NAS, memory in MB. Drag a handle or type a figure. <span style=\"color:#f0ad2e\">Amber</span> first, then <span style=\"color:#e5484d\">red</span>: a container past red is listed and counted as high usage.</p></div>" +
+            "<div class=\"cw-sec\"><div class=\"cw-list\"><table><colgroup><col><col style=\"width:56px\"><col style=\"width:56px\"><col style=\"width:56px\"></colgroup>" +
+            "<thead><tr><th>Container</th><th title=\"Pin: always gets a row at the top of the card, whatever it is doing (up to " + CW.ROWS + ").\">Pin</th>" +
+            "<th title=\"Mute: never raises an alert and is not counted, for one you stopped on purpose. A running one is still listed by usage.\">Mute</th><th title=\"Hide: never shown on the card and not counted.\">Hide</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+            "</div></div>";
     };
     // what the dialog's controls say, as prefs (order of pins kept as they were, new pins last)
     CW.readSettings = function (root, before) {
@@ -352,18 +379,35 @@ if (typeof Ext !== "undefined" && Ext.define) {
             var names = (this.summary && this.summary.names) || [];
             this.dialog = new (SYNO.SDS.ModalWindow || Ext.Window)({
                 title: "Containers Widget", width: 460, closable: true, resizable: false, constrain: true, autoHeight: true,
-                html: CW.settingsHtml(names, this.getPrefs()),
+                html: CW.settingsHtml(names, this.getPrefs(), this.summary && this.summary.totalMem),
                 listeners: {afterrender: function (w) {
                     var root = w.body.dom, bg = "";
                     for (var el = root; el && !bg; el = el.parentElement) { var c = getComputedStyle(el).backgroundColor; if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) { bg = c; } }
                     if (bg) { root.firstChild.style.setProperty("--cw-bg", bg); }   // the sticky header must hide what scrolls under it
-                    CW.syncSliders(root, null);
-                    root.addEventListener("input", function (e) { if (e.target && e.target.getAttribute && e.target.getAttribute("data-th")) { CW.syncSliders(root, e.target); } });
+                    CW.syncSliders(root, null); CW.limitPins(root);
+                    root.addEventListener("input", function (e) {
+                        var t = e.target, th = t && t.getAttribute && t.getAttribute("data-th"), num = t && t.getAttribute && t.getAttribute("data-num");
+                        if (th) { CW.syncSliders(root, t); }
+                        else if (num) {   // a typed figure moves its handle (when it is a number)
+                            var sl = root.querySelector("input[data-th=" + num + "]");
+                            if (sl && t.value !== "" && !isNaN(Number(t.value))) { sl.max = Math.max(Number(sl.max), Number(t.value)); sl.value = t.value; CW.syncSliders(root, sl, t); }
+                            clearTimeout(self.typeTimer);   // a typed figure is saved after a short pause, not only when the field is left
+                            self.typeTimer = setTimeout(function () { if (!w.isDestroyed) { self.savePrefs(CW.readSettings(root, self.getPrefs())); } }, 600);
+                        }
+                    });
+                    root.addEventListener("click", function (e) {   // Reset: this metric's two handles back to the defaults
+                        var m = e.target && e.target.getAttribute && e.target.getAttribute("data-reset");
+                        if (!m) { return; }
+                        var lo = root.querySelector("input[data-th=" + m + "Warn]"), hi = root.querySelector("input[data-th=" + m + "High]");
+                        lo.value = CW.DEFAULTS[m + "Warn"]; hi.value = CW.DEFAULTS[m + "High"]; CW.syncSliders(root, null);
+                        lo.dispatchEvent(new Event("change", {bubbles: true}));
+                    });
                     w.body.dom.addEventListener("change", function (e) {
                         var t = e.target;
                         if (t && t.getAttribute && t.getAttribute("data-hide") && t.checked) {   // hiding wins over pinning
                             Array.prototype.forEach.call(w.body.dom.querySelectorAll("input[data-pin]"), function (x) { if (x.getAttribute("data-pin") === t.getAttribute("data-hide")) { x.checked = false; } });
                         }
+                        CW.limitPins(w.body.dom);
                         self.savePrefs(CW.readSettings(w.body.dom, self.getPrefs()));
                     });
                 }}

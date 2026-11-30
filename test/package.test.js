@@ -105,9 +105,9 @@ test('settings: the dialog reflects the choices and reads them back, keeping the
 test('watermarks: levels, clamping, and a container that runs hot is listed and counted without being a problem', () => {
   const { CW } = load();
   assert.equal(CW.level(10, 50, 80), 'ok'); assert.equal(CW.level(50, 50, 80), 'warn'); assert.equal(CW.level(95, 50, 80), 'high');
-  const d = CW.prefs(null); assert.equal(d.cpuWarn, 50); assert.equal(d.memHigh, 50);
+  const d = CW.prefs(null); assert.equal(d.cpuWarn, 50); assert.equal(d.memHigh, 2048); assert.equal(d.memWarn, 1024);
   const bad = CW.prefs({ cpuWarn: 90, cpuHigh: 40, memWarn: 'x', memHigh: 500 });
-  assert.equal(bad.cpuWarn, 40); assert.equal(bad.cpuHigh, 90, 'warn never above high'); assert.equal(bad.memWarn, 25); assert.equal(bad.memHigh, 50, 'out of range falls back to the default');
+  assert.equal(bad.cpuWarn, 40); assert.equal(bad.cpuHigh, 90, 'warn never above high'); assert.equal(bad.memWarn, 500); assert.equal(bad.memHigh, 1024, 'junk and out-of-range fall back to the default, and stay in order');
   const list = [c('quiet', RUN), c('hog', RUN), c('mem', RUN), c('down', EXIT(0))];
   const res = [{ name: 'quiet', cpu: 1, memory: 1e8, memoryPercent: 1 }, { name: 'hog', cpu: 97, memory: 2e8, memoryPercent: 2 }, { name: 'mem', cpu: 2, memory: 7e9, memoryPercent: 60 }];
   const s = CW.summarize(list, res, { muted: ['down'] });
@@ -116,29 +116,29 @@ test('watermarks: levels, clamping, and a container that runs hot is listed and 
   assert.equal(s.rows[0].cpuLevel, 'high'); assert.equal(s.rows[1].memLevel, 'high'); assert.equal(s.rows[2].cpuLevel, 'ok');
   assert.equal(CW.headline(CW.summarize(list, res)), '3 running, 1 stopped, 2 high usage');
   assert.equal(CW.summarize(list, res, { muted: ['hog', 'down'] }).hot, 1, 'a muted container is not counted as hot');
-  assert.equal(CW.summarize(list, res, { cpuHigh: 99, memHigh: 99 }).hot, 0, 'the watermarks are the person\'s to move');
+  assert.equal(CW.summarize(list, res, { cpuHigh: 99, memHigh: 100000 }).hot, 0, 'the watermarks are the person\'s to move');
 });
 
 test('history and graphs: recorded per container, capped, forgotten when the container is gone; the graph is drawn only with enough points', () => {
   const { CW } = load();
   for (let i = 0; i < 40; i++) CW.record([{ name: 'a', cpu: i, memoryPercent: 1 }, { name: 'b', cpu: 1, memoryPercent: 1 }]);
-  assert.equal(CW.hist.a.cpu.length, 30); assert.equal(CW.hist.a.cpu[29], 39);
+  assert.equal(CW.hist.a.cpu.length, 30); assert.equal(CW.hist.a.cpu[29], 39); assert.equal(CW.hist.a.mem, undefined, 'only CPU has a graph');
   CW.record([{ name: 'a', cpu: 1, memoryPercent: 1 }]); assert.equal(CW.hist.b, undefined);
   assert.doesNotMatch(CW.spark([1], 5, 'ok', 50, 80), /polyline/, 'one reading is no graph');
   const g = CW.spark([1, 60, 2, 90, 5], 5, 'high', 50, 80);
   assert.match(g, /<polyline/); assert.match(g, /stroke-dasharray/, 'a watermark within the range is drawn'); assert.match(g, /#e5484d/, 'the line takes the color of the latest level');
   assert.doesNotMatch(CW.spark([1, 2, 1, 2], 5, 'ok', 50, 80), /stroke-dasharray/, 'watermarks far above the range are not drawn');
   const s = CW.summarize([c('a', RUN)], [{ name: 'a', cpu: 1, memory: 1e8, memoryPercent: 1 }], null, CW.hist);
-  assert.equal((CW.render(s, false).match(/class="cw-spark"/g) || []).length, 2, 'one graph beside CPU and one beside memory');
+  assert.equal((CW.render(s, false).match(/class="cw-spark"/g) || []).length, 1, 'one graph, beside CPU; memory is a figure colored by its watermarks');
   assert.equal((CW.render(CW.summarize([c('a', EXIT(0))], []), false).match(/cw-spark/g) || []).length, 0, 'a stopped container has no graph');
 });
 
 test('settings: the watermark fields are shown and read back', () => {
   const { CW } = load();
-  assert.match(CW.settingsHtml(['a'], { cpuWarn: 40, cpuHigh: 70 }), /data-th="cpuWarn" value="40"/);
+  assert.match(CW.settingsHtml(['a'], { cpuWarn: 40, cpuHigh: 70 }), /data-th="cpuWarn" value="40"/); assert.match(CW.settingsHtml(['a'], null), /data-num="memWarn" value="1024"/);
   const inputs = [{ getAttribute: () => 'cpuWarn', value: '30' }, { getAttribute: () => 'cpuHigh', value: '60' }, { getAttribute: () => 'memWarn', value: 'abc' }];
   const r = CW.readSettings({ querySelectorAll: (sel) => (sel === 'input[data-th]' ? inputs : []) }, null);
-  assert.equal(r.cpuWarn, 30); assert.equal(r.cpuHigh, 60); assert.equal(r.memWarn, 25, 'junk falls back to the default');
+  assert.equal(r.cpuWarn, 30); assert.equal(r.cpuHigh, 60); assert.equal(r.memWarn, 1024, 'junk falls back to the default');
 });
 
 test('uptime: formatted, shown in each row\'s hover text, and Newest sorts by the real start time', () => {
@@ -166,8 +166,32 @@ test('dialog: segmented sort, a pair of handles per metric kept in order, zones 
   assert.match(html, /data-th="cpuWarn" value="40"/); assert.match(html, /#f0ad2e 40%,70%,#e5484d 70%/, 'the zones follow the handles');
   assert.match(html, /th\{position:sticky;top:0/, 'the header row stays while the list scrolls');
   assert.equal(CW.trackBg(10, 90), 'linear-gradient(to right,#3ac569 0,10%,#f0ad2e 10%,90%,#e5484d 90%,#e5484d 100%)');
-  const mk = (v) => ({ value: String(v) }), lo = mk(80), hi = mk(60), track = { style: {} }, fig = {};
-  const root = { querySelector: (q) => ({ 'input[data-th=cpuWarn]': lo, 'input[data-th=cpuHigh]': hi, '[data-track=cpu]': track, '[data-figures=cpu]': fig }[q] || null) };
-  CW.syncSliders(root, lo); assert.equal(lo.value, '60', 'the amber handle cannot pass the red one'); assert.match(track.style.background, /60%/); assert.match(fig.innerHTML, /60%/);
+  const mk = (v) => ({ value: String(v), getAttribute: () => '100' }), lo = mk(80), hi = mk(60), track = { style: {} };
+  const root = { querySelector: (q) => ({ 'input[data-th=cpuWarn]': lo, 'input[data-th=cpuHigh]': hi, '[data-track=cpu]': track }[q] || null) };
+  CW.syncSliders(root, lo); assert.equal(lo.value, '60', 'the amber handle cannot pass the red one'); assert.match(track.style.background, /60%/);
   lo.value = '30'; hi.value = '20'; CW.syncSliders(root, hi); assert.equal(hi.value, '30', 'nor the red one go below amber');
+});
+
+test('memory watermarks are in MB, like the figure on the card, and the slider spans the NAS\'s RAM', () => {
+  const { CW } = load();
+  const list = [c('big', RUN), c('small', RUN)], res = [{ name: 'big', cpu: 1, memory: 3 * 1073741824, memoryPercent: 25 }, { name: 'small', cpu: 1, memory: 100 * 1048576, memoryPercent: 0.8138 }];
+  const s = CW.summarize(list, res);
+  assert.equal(s.rows.find((r) => r.name === 'big').memLevel, 'high', '3 GB is past 2048 MB'); assert.equal(s.rows.find((r) => r.name === 'small').memLevel, 'ok');
+  assert.equal(CW.summarize(list, res, { memWarn: 50, memHigh: 90 }).rows.find((r) => r.name === 'small').memLevel, 'high', '100 MB is past 90 MB');
+  assert.ok(Math.abs(s.totalMem / 1073741824 - 12) < 0.01, 'the RAM implied by the percent: 3 GB at 25% is 12 GB');
+  assert.equal(CW.memMax(12 * 1073741824), 12288); assert.equal(CW.memMax(0), 16384); assert.equal(CW.memMax(12150722560), 12288, 'rounded up to whole GB');
+  assert.match(CW.settingsHtml([], null, 12 * 1073741824), /data-th="memHigh"[^>]*>/); assert.match(CW.settingsHtml([], null, 12 * 1073741824), /max="12288" step="1"/);
+  assert.match(CW.settingsHtml([], null), /<i>MB<\/i>/); assert.doesNotMatch(CW.render(s, false), /cw-spark" [^>]*>[^]*cw-spark/, 'one graph per row at most');
+});
+
+test('at most five pins: the settings and the card agree, and the extra Pin boxes are turned off', () => {
+  const { CW } = load();
+  assert.equal(CW.prefs({ pinned: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }).pinned.length, 5);
+  const box = (name, on) => ({ checked: on, disabled: false, title: '', getAttribute: () => name });
+  const boxes = ['a', 'b', 'c', 'd', 'e', 'f'].map((n, i) => box(n, i < 5));
+  CW.limitPins({ querySelectorAll: () => boxes }); assert.equal(boxes[5].disabled, true); assert.equal(boxes[0].disabled, false, 'a ticked box can always be unticked');
+  boxes[0].checked = false; CW.limitPins({ querySelectorAll: () => boxes }); assert.equal(boxes[5].disabled, false);
+  const html = CW.settingsHtml(['a'], null);
+  assert.match(html, /title="Pin: always gets a row/); assert.match(html, /title="Mute:/); assert.match(html, /title="Hide:/); assert.doesNotMatch(html, /<h4>Containers<\/h4>/);
+  assert.match(html, /data-reset="cpu"/); assert.match(html, /data-reset="mem"/);
 });
