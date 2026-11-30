@@ -20,7 +20,7 @@
     // Per-user choices: how the busiest containers are ordered; containers that always get a row ("pinned"); containers that never
     // raise an alert ("muted": not counted, not flagged, but still listed by usage when running, for the one you stopped on
     // purpose); and containers that are not shown or counted at all ("hidden").
-    CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name"};
+    CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name", newest: "Newest"};   // newest: most recently started first
     CW.ROWS = 5;
     // Watermarks, in percent of the NAS (CPU, and memory as a share of its RAM): past "warn" a figure turns amber, past "high" red,
     // and a container past "high" is listed (and counted) like one that needs attention, though it is running fine.
@@ -57,18 +57,33 @@
     var SORT_FN = {
         cpu: function (a, b) { return (b.cpu - a.cpu) || (b.memory - a.memory) || a.name.localeCompare(b.name); },
         memory: function (a, b) { return (b.memory - a.memory) || (b.cpu - a.cpu) || a.name.localeCompare(b.name); },
-        name: function (a, b) { return a.name.localeCompare(b.name); }
+        name: function (a, b) { return a.name.localeCompare(b.name); },
+        newest: function (a, b) { return (b.started || 0) - (a.started || 0) || a.name.localeCompare(b.name); }
+    };
+    // "3 h 12 min", "2 d 4 h", "45 s"
+    CW.uptime = function (ms) {
+        var s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+        if (d) { return d + " d " + h + " h"; }
+        if (h) { return h + " h " + m + " min"; }
+        return m ? m + " min" : s + " s";
+    };
+    // what the hover text of a row says
+    CW.detail = function (r, now) {
+        var text = r.started && now ? "Up " + CW.uptime(now - r.started) : r.status;
+        if (r.kind === "unhealthy") { text += " (unhealthy)"; } else if (r.kind === "restarting" || r.kind === "paused") { text += " (" + r.kind + ")"; }
+        return r.name + (text ? " - " + text : "") + (r.pinned ? " - pinned" : "");
     };
 
     // containers (Container list) and resources (Resource get) to what the card shows: out.rows are the listed containers
-    CW.summarize = function (containers, resources, prefs, hist) {
-        prefs = CW.prefs(prefs); hist = hist || {};
-        var use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, attention: [], hotRows: [], busiest: [], rows: [], names: []};
+    CW.summarize = function (containers, resources, prefs, hist, now) {
+        prefs = CW.prefs(prefs); hist = hist || {}; out_now = now || Date.now();
+        var out_now, use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, attention: [], hotRows: [], busiest: [], rows: [], names: []};
         (resources || []).forEach(function (r) { if (r && r.name) { use[r.name] = r; } });
         (containers || []).forEach(function (c) {
             var kind = CW.classify(c), tone = CW.tone(kind), row = {name: String(c.name || ""), kind: kind, tone: tone, status: String(c.up_status || "")};
             out.names.push(row.name); byName[row.name] = row;
-            var u = use[row.name];
+            var u = use[row.name], st = Date.parse(c.State && c.State.StartedAt);
+            if (kind === "running" || kind === "unhealthy" || kind === "paused") { row.started = st > 0 ? st : 0; }
             if (u && (kind === "running" || kind === "unhealthy")) {
                 row.cpu = Number(u.cpu) || 0; row.memory = Number(u.memory) || 0; row.memPct = Number(u.memoryPercent) || 0;
                 row.cpuLevel = CW.level(row.cpu, prefs.cpuWarn, prefs.cpuHigh); row.memLevel = CW.level(row.memPct, prefs.memWarn, prefs.memHigh);
@@ -98,6 +113,7 @@
         prefs.pinned.forEach(function (n) { if (byName[n]) { out.rows.push(byName[n]); } });
         out.rows = out.rows.concat(out.attention, out.hotRows, out.busiest).slice(0, CW.ROWS);
         out.tone = out.problems ? "bad" : (out.stopped || out.hot ? "warn" : "ok");
+        out.now = out_now;
         return out;
     };
     CW.headline = function (s) {
@@ -157,7 +173,7 @@
             "<polyline points=\"" + pts.join(" ") + "\" fill=\"none\" stroke=\"" + TONES[LEVEL_TONE[level]].dot + "\" stroke-width=\"1.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></svg>";
     };
     var NUM = "flex:none;font-family:Monaco,Consolas,monospace;font-size:11px;text-align:right;";
-    function rowHtml(r, p) {
+    function rowHtml(r, p, now) {
         p = p || CW.prefs(null);
         var rt = TONES[r.tone];
         var dot = "<span style=\"flex:none;width:7px;height:7px;border-radius:50%;background:" + (r.hot ? TONES.bad.dot : rt.dot) + ";\"></span>";
@@ -170,7 +186,7 @@
         } else { tail = "<span style=\"flex:none;color:" + rt.fg + ";\">" + esc(r.kind) + "</span>"; }
         // a pinned row is set in: a soft background and an accent bar on its left edge, so the graphs keep their room
         var inset = r.pinned ? "margin:0 -5px;padding:0 5px;border-radius:4px;background:rgba(128,150,255,.2);box-shadow:inset 3px 0 0 rgba(128,160,255,.95);" : "";
-        return "<div" + (r.pinned ? " ext:qtip=\"Pinned\"" : "") + " style=\"" + ROW.replace("gap:8px", "gap:6px") + inset + "\">" + dot + name + tail + "</div>";
+        return "<div ext:qtip=\"" + esc(CW.detail(r, now)) + "\" style=\"" + ROW.replace("gap:8px", "gap:6px") + inset + "\">" + dot + name + tail + "</div>";
     }
     CW.render = function (s, compact, error, prefs) {
         var head = "display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;", open = " ext:qtip=\"Open Container Manager\"";
@@ -183,33 +199,75 @@
             "<span" + open + " style=\"flex:none;width:9px;height:9px;border-radius:50%;background:" + t.dot + ";\"></span><b" + open + ">" + esc(CW.headline(s)) + "</b>" + GEAR + "</div>";
         if (compact) { return html; }
         var pr = CW.prefs(prefs);
-        return html + "<div style=\"margin-top:6px;\">" + s.rows.map(function (r) { return rowHtml(r, pr); }).join("") + "</div>";
+        return html + "<div style=\"margin-top:6px;\">" + s.rows.map(function (r) { return rowHtml(r, pr, s.now); }).join("") + "</div>";
     };
 
     // ---- the settings dialog body ---------------------------------------------------------------------------------------
+    // A track in three zones for a pair of watermarks: green up to the amber one, amber up to the red one, red above
+    CW.trackBg = function (warn, high) {
+        return "linear-gradient(to right,#3ac569 0," + warn + "%,#f0ad2e " + warn + "%," + high + "%,#e5484d " + high + "%,#e5484d 100%)";
+    };
+    // keeps the two handles in order, redraws the zones and the figures; the handle just moved wins
+    CW.syncSliders = function (root, moved) {
+        ["cpu", "mem"].forEach(function (m) {
+            var lo = root.querySelector("input[data-th=" + m + "Warn]"), hi = root.querySelector("input[data-th=" + m + "High]");
+            if (!lo || !hi) { return; }
+            if (Number(lo.value) > Number(hi.value)) { if (moved === lo) { lo.value = hi.value; } else { hi.value = lo.value; } }
+            var track = root.querySelector("[data-track=" + m + "]"), out = root.querySelector("[data-figures=" + m + "]");
+            if (track) { track.style.background = CW.trackBg(Number(lo.value), Number(hi.value)); }
+            if (out) { out.innerHTML = "<span style=\"color:#f0ad2e\">" + lo.value + "%</span> &nbsp;&middot;&nbsp; <span style=\"color:#e5484d\">" + hi.value + "%</span>"; }
+        });
+    };
+    var DLG_CSS = ".cw-dlg{--cw-accent:#4f8cff;padding:14px 16px 16px;font-size:12.5px;line-height:1.35}" +
+        ".cw-dlg .cw-sec{background:rgba(128,128,128,.1);border:1px solid rgba(128,128,128,.22);border-radius:10px;padding:10px 12px;margin-bottom:12px}" +
+        ".cw-dlg h4{margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.7}" +
+        ".cw-dlg .cw-seg{display:flex;background:rgba(128,128,128,.18);border-radius:8px;padding:2px}" +
+        ".cw-dlg .cw-seg label{flex:1;text-align:center;padding:5px 0;border-radius:6px;cursor:pointer;opacity:.8}" +
+        ".cw-dlg .cw-seg input{position:absolute;opacity:0;pointer-events:none}" +
+        ".cw-dlg .cw-seg input:checked+span{background:var(--cw-accent);color:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}" +
+        ".cw-dlg .cw-seg span{display:block;padding:5px 0;border-radius:6px;opacity:1}" +
+        ".cw-dlg .cw-seg label{padding:0}" +
+        ".cw-dlg .cw-row{display:flex;align-items:center;gap:10px;margin-top:8px}" +
+        ".cw-dlg .cw-row b{width:58px;font-weight:600}" +
+        ".cw-dlg .cw-range{position:relative;flex:1;height:22px}" +
+        ".cw-dlg .cw-track{position:absolute;left:0;right:0;top:9px;height:5px;border-radius:3px}" +
+        ".cw-dlg .cw-range input{position:absolute;left:0;top:0;width:100%;height:22px;margin:0;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}" +
+        ".cw-dlg .cw-range input::-webkit-slider-runnable-track{background:none;height:22px}" +
+        ".cw-dlg .cw-range input::-moz-range-track{background:none}" +
+        ".cw-dlg .cw-range input::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:14px;height:14px;margin-top:4px;border-radius:50%;background:#fff;border:2px solid var(--cw-thumb,#888);box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:pointer}" +
+        ".cw-dlg .cw-range input::-moz-range-thumb{pointer-events:auto;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid var(--cw-thumb,#888);cursor:pointer}" +
+        ".cw-dlg .cw-range input[data-th$=Warn]{--cw-thumb:#f0ad2e}.cw-dlg .cw-range input[data-th$=High]{--cw-thumb:#e5484d}" +
+        ".cw-dlg .cw-fig{width:92px;text-align:right;font-family:Monaco,Consolas,monospace;font-size:11.5px}" +
+        ".cw-dlg .cw-note{margin:6px 0 0;opacity:.65;font-size:11.5px}" +
+        ".cw-dlg .cw-list{max-height:340px;overflow:auto;border-radius:6px}" +
+        ".cw-dlg table{border-collapse:collapse;width:100%;table-layout:fixed}" +
+        ".cw-dlg th{position:sticky;top:0;z-index:1;background:var(--cw-bg,#2b2b2b);text-align:center;padding:6px 4px;font-weight:600;border-bottom:2px solid rgba(128,128,128,.5)}" +
+        ".cw-dlg th:first-child,.cw-dlg td:first-child{text-align:left;padding-left:6px}" +
+        ".cw-dlg td{padding:5px 4px;text-align:center;border-bottom:1px solid rgba(128,128,128,.2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+        ".cw-dlg tbody tr:hover{background:rgba(128,150,255,.12)}" +
+        ".cw-dlg td input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--cw-accent);cursor:pointer}";
     CW.settingsHtml = function (names, prefs) {
         prefs = CW.prefs(prefs);
         var sorts = Object.keys(CW.SORTS).map(function (k) {
-            return "<label style=\"margin-right:14px;\"><input type=\"radio\" name=\"cw-sort\" value=\"" + k + "\"" + (prefs.sort === k ? " checked" : "") + "> " + esc(CW.SORTS[k]) + "</label>";
+            return "<label><input type=\"radio\" name=\"cw-sort\" value=\"" + k + "\"" + (prefs.sort === k ? " checked" : "") + "><span>" + esc(CW.SORTS[k]) + "</span></label>";
         }).join("");
-        var CELL = "border-bottom:1px solid rgba(128,128,128,.25);padding:3px 4px;", COL = "width:54px;text-align:center;";
-        var box = function (kind, n, on) { return "<td style=\"" + CELL + COL + "\"><input type=\"checkbox\" data-" + kind + "=\"" + esc(n) + "\"" + (on ? " checked" : "") + "></td>"; };
+        var slider = function (label, m) {
+            return "<div class=\"cw-row\"><b>" + label + "</b><div class=\"cw-range\"><div class=\"cw-track\" data-track=\"" + m + "\" style=\"background:" + CW.trackBg(prefs[m + "Warn"], prefs[m + "High"]) + "\"></div>" +
+                "<input type=\"range\" min=\"1\" max=\"100\" data-th=\"" + m + "Warn\" value=\"" + prefs[m + "Warn"] + "\">" +
+                "<input type=\"range\" min=\"1\" max=\"100\" data-th=\"" + m + "High\" value=\"" + prefs[m + "High"] + "\"></div><div class=\"cw-fig\" data-figures=\"" + m + "\"></div></div>";
+        };
+        var box = function (kind, n, on) { return "<td><input type=\"checkbox\" data-" + kind + "=\"" + esc(n) + "\"" + (on ? " checked" : "") + "></td>"; };
         var rows = names.map(function (n) {
-            return "<tr><td style=\"" + CELL + "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;\">" + esc(n) + "</td>" +
-                box("pin", n, prefs.pinned.indexOf(n) >= 0) + box("mute", n, prefs.muted.indexOf(n) >= 0) + box("hide", n, prefs.hidden.indexOf(n) >= 0) + "</tr>";
+            return "<tr><td ext:qtip=\"" + esc(n) + "\">" + esc(n) + "</td>" + box("pin", n, prefs.pinned.indexOf(n) >= 0) + box("mute", n, prefs.muted.indexOf(n) >= 0) + box("hide", n, prefs.hidden.indexOf(n) >= 0) + "</tr>";
         }).join("");
-        var TH = "text-align:center;padding:4px;border-bottom:2px solid rgba(128,128,128,.5);";
-        return "<div style=\"padding:12px 14px;font-size:12px;\"><div style=\"margin-bottom:10px;\"><b>Order the rest by</b><br>" + sorts + "</div>" +
-            "<div style=\"margin-bottom:10px;\"><b>Highlight when usage passes</b> (percent of the NAS)<br>" +
-            [["CPU", "cpu"], ["Memory", "mem"]].map(function (m) {
-                return "<div style=\"margin-top:4px;\">" + m[0] + ": <span style=\"color:#c98a00;\">amber</span> <input type=\"number\" min=\"1\" max=\"100\" data-th=\"" + m[1] + "Warn\" value=\"" + prefs[m[1] + "Warn"] + "\" style=\"width:52px;\"> " +
-                    "<span style=\"color:#e5484d;\">red</span> <input type=\"number\" min=\"1\" max=\"100\" data-th=\"" + m[1] + "High\" value=\"" + prefs[m[1] + "High"] + "\" style=\"width:52px;\"></div>";
-            }).join("") + "</div>" +
-            "<div style=\"max-height:190px;overflow:auto;\"><table style=\"border-collapse:collapse;width:100%;table-layout:fixed;\"><colgroup><col><col style=\"width:54px;\"><col style=\"width:54px;\"><col style=\"width:54px;\"></colgroup>" +
-            "<thead><tr><th style=\"" + TH + "text-align:left;\">Container</th><th style=\"" + TH + "\" ext:qtip=\"Always listed first, whatever it is doing\">Pin</th>" +
-            "<th style=\"" + TH + "\" ext:qtip=\"Never raises an alert and is not counted, but still listed by usage while running\">Mute</th>" +
-            "<th style=\"" + TH + "\" ext:qtip=\"Never shown or counted\">Hide</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
-            "<div style=\"margin-top:8px;opacity:.7;\">Pinned containers always get a row. A container past a red watermark is listed and counted as high usage. Mute a container you stopped on purpose so it no longer turns the card yellow or red. Hide one you never want to see.</div></div>";
+        return "<div class=\"cw-dlg\"><style>" + DLG_CSS + "</style>" +
+            "<div class=\"cw-sec\"><h4>Order the rest by</h4><div class=\"cw-seg\">" + sorts + "</div></div>" +
+            "<div class=\"cw-sec\"><h4>Highlight when usage passes</h4>" + slider("CPU", "cpu") + slider("Memory", "mem") +
+            "<p class=\"cw-note\">Percent of the NAS. <span style=\"color:#f0ad2e\">Amber</span> handle, then <span style=\"color:#e5484d\">red</span>. A container past red is listed and counted as high usage.</p></div>" +
+            "<div class=\"cw-sec\"><h4>Containers</h4><div class=\"cw-list\"><table><colgroup><col><col style=\"width:56px\"><col style=\"width:56px\"><col style=\"width:56px\"></colgroup>" +
+            "<thead><tr><th>Container</th><th ext:qtip=\"Always listed first, whatever it is doing\">Pin</th>" +
+            "<th ext:qtip=\"Never raises an alert and is not counted, but still listed by usage while running\">Mute</th><th ext:qtip=\"Never shown or counted\">Hide</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+            "<p class=\"cw-note\">Mute a container you stopped on purpose so it no longer turns the card yellow or red. Hide one you never want to see.</p></div></div>";
     };
     // what the dialog's controls say, as prefs (order of pins kept as they were, new pins last)
     CW.readSettings = function (root, before) {
@@ -293,9 +351,14 @@ if (typeof Ext !== "undefined" && Ext.define) {
             if (this.dialog && !this.dialog.isDestroyed) { this.dialog.toFront(); return; }
             var names = (this.summary && this.summary.names) || [];
             this.dialog = new (SYNO.SDS.ModalWindow || Ext.Window)({
-                title: "Containers Widget", width: 420, closable: true, resizable: false, constrain: true, autoHeight: true,
+                title: "Containers Widget", width: 460, closable: true, resizable: false, constrain: true, autoHeight: true,
                 html: CW.settingsHtml(names, this.getPrefs()),
                 listeners: {afterrender: function (w) {
+                    var root = w.body.dom, bg = "";
+                    for (var el = root; el && !bg; el = el.parentElement) { var c = getComputedStyle(el).backgroundColor; if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) { bg = c; } }
+                    if (bg) { root.firstChild.style.setProperty("--cw-bg", bg); }   // the sticky header must hide what scrolls under it
+                    CW.syncSliders(root, null);
+                    root.addEventListener("input", function (e) { if (e.target && e.target.getAttribute && e.target.getAttribute("data-th")) { CW.syncSliders(root, e.target); } });
                     w.body.dom.addEventListener("change", function (e) {
                         var t = e.target;
                         if (t && t.getAttribute && t.getAttribute("data-hide") && t.checked) {   // hiding wins over pinning

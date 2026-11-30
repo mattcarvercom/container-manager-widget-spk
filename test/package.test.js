@@ -47,7 +47,7 @@ test('formatting and drawing: sizes, escaping, compact mode, errors', () => {
   assert.doesNotMatch(CW.render(s, false), /<img/, 'names are escaped'); assert.match(CW.render(s, false), /&lt;img/);
   assert.doesNotMatch(CW.render(s, true), /MB/, 'compact: the headline only'); assert.match(CW.render(s, true), /All 2 running/);
   assert.match(CW.render(null, false, 'Container Manager is not available'), /not available/);
-  assert.equal((CW.render(s, false).match(/<div style="display:flex;align-items:center;gap:6px;height:22px/g) || []).length, 1, 'only the containers with data are listed');
+  assert.equal((CW.render(s, false).match(/<div ext:qtip="[^"]*" style="display:flex;align-items:center;gap:6px;height:22px/g) || []).length, 1, 'only the containers with data are listed');
   assert.match(CW.render(s, true), /data-act="settings"/, 'the gear is on the compact card too');
 });
 
@@ -139,4 +139,35 @@ test('settings: the watermark fields are shown and read back', () => {
   const inputs = [{ getAttribute: () => 'cpuWarn', value: '30' }, { getAttribute: () => 'cpuHigh', value: '60' }, { getAttribute: () => 'memWarn', value: 'abc' }];
   const r = CW.readSettings({ querySelectorAll: (sel) => (sel === 'input[data-th]' ? inputs : []) }, null);
   assert.equal(r.cpuWarn, 30); assert.equal(r.cpuHigh, 60); assert.equal(r.memWarn, 25, 'junk falls back to the default');
+});
+
+test('uptime: formatted, shown in each row\'s hover text, and Newest sorts by the real start time', () => {
+  const { CW } = load();
+  assert.equal(CW.uptime(45e3), '45 s'); assert.equal(CW.uptime(192 * 60e3), '3 h 12 min'); assert.equal(CW.uptime((2 * 24 + 4) * 3600e3), '2 d 4 h'); assert.equal(CW.uptime(-5), '0 s');
+  const now = Date.parse('2026-11-30T20:00:00Z'), at = (iso) => ({ Running: true, StartedAt: iso });
+  const list = [c('old', at('2026-11-20T20:00:00.123456789Z')), c('new', at('2026-11-30T19:50:00Z')), c('mid', at('2026-11-30T12:00:00Z')), c('down', EXIT(0), 'Exited (0) 3 days ago')];
+  const res = [{ name: 'old', cpu: 9, memory: 1, memoryPercent: 1 }, { name: 'new', cpu: 1, memory: 1, memoryPercent: 1 }, { name: 'mid', cpu: 5, memory: 1, memoryPercent: 1 }];
+  const s = CW.summarize(list, res, { sort: 'newest', pinned: [] }, {}, now);
+  assert.equal(JSON.stringify(s.rows.map((r) => r.name)), JSON.stringify(['down', 'new', 'mid', 'old']), 'attention first, then newest started first');
+  assert.equal(JSON.stringify(CW.summarize(list, res, { sort: 'cpu' }, {}, now).rows.map((r) => r.name).slice(1)), JSON.stringify(['old', 'mid', 'new']));
+  const by = (n) => s.rows.find((r) => r.name === n);
+  assert.equal(CW.detail(by('new'), now), 'new - Up 10 min'); assert.equal(CW.detail(by('old'), now), 'old - Up 9 d 23 h');
+  assert.equal(CW.detail(by('down'), now), 'down - Exited (0) 3 days ago');
+  assert.equal(CW.detail({ name: 'p', kind: 'unhealthy', started: now - 3600e3, pinned: true }, now), 'p - Up 1 h 0 min (unhealthy) - pinned');
+  assert.match(CW.render(s, false), /ext:qtip="new - Up 10 min"/);
+  assert.equal(CW.prefs({ sort: 'newest' }).sort, 'newest');
+});
+
+test('dialog: segmented sort, a pair of handles per metric kept in order, zones drawn, header outside the scrolling body', () => {
+  const { CW } = load();
+  const html = CW.settingsHtml(['a'], { sort: 'newest', cpuWarn: 40, cpuHigh: 70 });
+  assert.match(html, /value="newest" checked/); assert.match(html, /<span>Newest<\/span>/);
+  assert.equal((html.match(/type="range"/g) || []).length, 4, 'two handles for CPU and two for memory');
+  assert.match(html, /data-th="cpuWarn" value="40"/); assert.match(html, /#f0ad2e 40%,70%,#e5484d 70%/, 'the zones follow the handles');
+  assert.match(html, /th\{position:sticky;top:0/, 'the header row stays while the list scrolls');
+  assert.equal(CW.trackBg(10, 90), 'linear-gradient(to right,#3ac569 0,10%,#f0ad2e 10%,90%,#e5484d 90%,#e5484d 100%)');
+  const mk = (v) => ({ value: String(v) }), lo = mk(80), hi = mk(60), track = { style: {} }, fig = {};
+  const root = { querySelector: (q) => ({ 'input[data-th=cpuWarn]': lo, 'input[data-th=cpuHigh]': hi, '[data-track=cpu]': track, '[data-figures=cpu]': fig }[q] || null) };
+  CW.syncSliders(root, lo); assert.equal(lo.value, '60', 'the amber handle cannot pass the red one'); assert.match(track.style.background, /60%/); assert.match(fig.innerHTML, /60%/);
+  lo.value = '30'; hi.value = '20'; CW.syncSliders(root, hi); assert.equal(hi.value, '30', 'nor the red one go below amber');
 });
