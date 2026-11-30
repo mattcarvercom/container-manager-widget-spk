@@ -20,7 +20,9 @@
     // Per-user choices: how the busiest containers are ordered; containers that always get a row ("pinned"); containers that never
     // raise an alert ("muted": not counted, not flagged, but still listed by usage when running, for the one you stopped on
     // purpose); and containers that are not shown or counted at all ("hidden").
-    CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name", newest: "Newest"};   // newest: most recently started first
+    CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name", uptime: "Uptime"};
+    // the direction each sort starts in when picked: biggest first for the figures, A to Z for names, shortest uptime (newest) first
+    CW.SORT_DIR = {cpu: "desc", memory: "desc", name: "asc", uptime: "asc"};
     CW.ROWS = 5;
     // Watermarks: past "warn" a figure turns amber, past "high" red, and a container past "high" is listed (and counted) like one
     // that needs attention, though it is running fine. CPU is in percent of the NAS, memory in MB (what the card shows).
@@ -29,7 +31,9 @@
     CW.prefs = function (raw) {
         var names = function (a) { return Array.isArray(a) ? a.filter(function (n) { return typeof n === "string" && n; }).slice(0, 50) : []; };
         raw = raw && typeof raw === "object" ? raw : {};
-        var out = {sort: CW.SORTS[raw.sort] ? raw.sort : "cpu", pinned: names(raw.pinned), muted: names(raw.muted), hidden: names(raw.hidden)};
+        var old = raw.sort === "newest";   // what "Uptime, ascending" used to be called
+        var out = {sort: old ? "uptime" : (CW.SORTS[raw.sort] ? raw.sort : "cpu"), pinned: names(raw.pinned), muted: names(raw.muted), hidden: names(raw.hidden)};
+        out.dir = raw.dir === "asc" || raw.dir === "desc" ? raw.dir : CW.SORT_DIR[out.sort];
         out.pinned = out.pinned.filter(function (n) { return out.hidden.indexOf(n) < 0; }).slice(0, CW.ROWS);   // hiding wins over pinning; a pin is a row
         ["cpu", "mem"].forEach(function (m) {
             var lim = CW.LIMITS[m], warn = Math.round(Number(raw[m + "Warn"])), high = Math.round(Number(raw[m + "High"]));
@@ -55,11 +59,22 @@
         });
         Object.keys(CW.hist).forEach(function (n) { if (!seen[n]) { delete CW.hist[n]; } });
     };
-    var SORT_FN = {
-        cpu: function (a, b) { return (b.cpu - a.cpu) || (b.memory - a.memory) || a.name.localeCompare(b.name); },
-        memory: function (a, b) { return (b.memory - a.memory) || (b.cpu - a.cpu) || a.name.localeCompare(b.name); },
-        name: function (a, b) { return a.name.localeCompare(b.name); },
-        newest: function (a, b) { return (b.started || 0) - (a.started || 0) || a.name.localeCompare(b.name); }
+    // the comparator for a sort and direction: the figure asked for (flipped when descending), then a second figure, then the name
+    var VALUE = {
+        cpu: function (r) { return r.cpu; }, memory: function (r) { return r.memory; }, name: function (r) { return r.name; },
+        uptime: function (r, now) { return r.started ? now - r.started : Infinity; }   // a container with no start time goes last
+    };
+    var THEN = {cpu: "memory", memory: "cpu"};
+    function cmp(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+    CW.comparator = function (sort, dir, now) {
+        var sign = dir === "desc" ? -1 : 1;
+        return function (a, b) {
+            var x = VALUE[sort](a, now), y = VALUE[sort](b, now);
+            var d = x === y ? 0 : (x === Infinity ? 1 : (y === Infinity ? -1 : sign * cmp(x, y)));
+            if (d) { return d; }
+            if (THEN[sort]) { d = -cmp(VALUE[THEN[sort]](a, now), VALUE[THEN[sort]](b, now)); if (d) { return d; } }
+            return a.name.localeCompare(b.name);
+        };
     };
     // "3 h 12 min", "2 d 4 h", "45 s"
     CW.uptime = function (ms) {
@@ -111,8 +126,8 @@
         var rank = {bad: 0, warn: 1, ok: 2};
         out.names.sort(function (a, b) { return a.localeCompare(b); });
         out.attention.sort(function (a, b) { return rank[a.tone] - rank[b.tone] || a.name.localeCompare(b.name); });
-        out.hotRows.sort(SORT_FN[prefs.sort === "name" ? "cpu" : prefs.sort]);
-        out.busiest.sort(SORT_FN[prefs.sort]);
+        out.hotRows.sort(prefs.sort === "name" ? CW.comparator("cpu", "desc", out_now) : CW.comparator(prefs.sort, prefs.dir, out_now));   // by name, the hot ones go by CPU
+        out.busiest.sort(CW.comparator(prefs.sort, prefs.dir, out_now));
         // pinned ones first, in the order they were pinned, whatever they are doing; then what needs attention; then what runs hot; then the busiest
         prefs.pinned.forEach(function (n) { if (byName[n]) { out.rows.push(byName[n]); } });
         out.rows = out.rows.concat(out.attention, out.hotRows, out.busiest).slice(0, CW.ROWS);
@@ -231,6 +246,19 @@
             });
         });
     };
+    // sets the sort direction in the control: the hidden value and every arrow (only the active segment shows its arrow)
+    CW.setSortDir = function (root, dir) {
+        var hidden = root.querySelector("input[data-sortdir]");
+        if (hidden) { hidden.value = dir; }
+        Array.prototype.forEach.call(root.querySelectorAll(".cw-arrow"), function (a) { a.innerHTML = dir === "asc" ? "&#9650;" : "&#9660;"; });
+    };
+    // a click on a sort segment: the active one reverses, another one is picked in its natural direction. Returns true when it only
+    // reversed (no change event follows then, so the caller saves).
+    CW.clickSort = function (root, radio) {
+        var hidden = root.querySelector("input[data-sortdir]");
+        if (radio.checked) { CW.setSortDir(root, hidden.value === "asc" ? "desc" : "asc"); return true; }
+        CW.setSortDir(root, CW.SORT_DIR[radio.value]); return false;
+    };
     // the pin limit: with all five rows pinned, the other Pin boxes are off
     CW.limitPins = function (root) {
         var boxes = Array.prototype.slice.call(root.querySelectorAll("input[data-pin]")), n = boxes.filter(function (b) { return b.checked; }).length;
@@ -243,7 +271,9 @@
         ".cw-dlg .cw-seg label{flex:1;text-align:center;padding:5px 0;border-radius:6px;cursor:pointer;opacity:.8}" +
         ".cw-dlg .cw-seg input{position:absolute;opacity:0;pointer-events:none}" +
         ".cw-dlg .cw-seg input:checked+span{background:var(--cw-accent);color:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}" +
-        ".cw-dlg .cw-seg span{display:block;padding:5px 0;border-radius:6px;opacity:1}" +
+        ".cw-dlg .cw-seg span{display:block;padding:5px 0;border-radius:6px;opacity:1;cursor:pointer}" +
+        ".cw-dlg .cw-arrow{display:none;margin-left:6px;font-size:9px;vertical-align:1px}" +
+        ".cw-dlg .cw-seg input:checked+span .cw-arrow{display:inline}" +
         ".cw-dlg .cw-seg label{padding:0}" +
         ".cw-dlg .cw-row{display:flex;align-items:center;gap:10px;margin-top:8px}" +
         ".cw-dlg .cw-row b{width:58px;font-weight:600}" +
@@ -272,8 +302,9 @@
     CW.settingsHtml = function (names, prefs, totalMem) {
         prefs = CW.prefs(prefs);
         var sorts = Object.keys(CW.SORTS).map(function (k) {
-            return "<label><input type=\"radio\" name=\"cw-sort\" value=\"" + k + "\"" + (prefs.sort === k ? " checked" : "") + "><span>" + esc(CW.SORTS[k]) + "</span></label>";
-        }).join("");
+            return "<label title=\"Sort by " + esc(CW.SORTS[k].toLowerCase()) + ". Click it again to reverse.\"><input type=\"radio\" name=\"cw-sort\" value=\"" + k + "\"" + (prefs.sort === k ? " checked" : "") + "><span>" + esc(CW.SORTS[k]) +
+                "<b class=\"cw-arrow\">" + (prefs.dir === "asc" ? "&#9650;" : "&#9660;") + "</b></span></label>";
+        }).join("") + "<input type=\"hidden\" data-sortdir value=\"" + prefs.dir + "\">";
         var max = { cpu: 100, mem: CW.memMax(totalMem) }, unit = { cpu: "%", mem: " MB" };
         var slider = function (label, m) {
             var step = 1;
@@ -288,7 +319,7 @@
             return "<tr><td title=\"" + esc(n) + "\">" + esc(n) + "</td>" + box("pin", n, prefs.pinned.indexOf(n) >= 0) + box("mute", n, prefs.muted.indexOf(n) >= 0) + box("hide", n, prefs.hidden.indexOf(n) >= 0) + "</tr>";
         }).join("");
         return "<div class=\"cw-dlg\"><style>" + DLG_CSS + "</style>" +
-            "<div class=\"cw-sec\"><h4>Order the rest by</h4><div class=\"cw-seg\">" + sorts + "</div></div>" +
+            "<div class=\"cw-sec\"><h4>Sort</h4><div class=\"cw-seg\">" + sorts + "</div></div>" +
             "<div class=\"cw-sec\"><h4>Highlight when usage passes</h4>" + slider("CPU", "cpu") + slider("Memory", "mem") +
             "<p class=\"cw-note\">CPU in percent of the NAS, memory in MB. Drag a handle or type a figure. <span style=\"color:#f0ad2e\">Amber</span> first, then <span style=\"color:#e5484d\">red</span>: a container past red is listed and counted as high usage.</p></div>" +
             "<div class=\"cw-sec\"><div class=\"cw-list\"><table><colgroup><col><col style=\"width:56px\"><col style=\"width:56px\"><col style=\"width:56px\"></colgroup>" +
@@ -302,8 +333,8 @@
         var checked = q("input[data-pin]:checked").map(function (e) { return e.getAttribute("data-pin"); });
         var old = CW.prefs(before).pinned;
         var pinned = old.filter(function (n) { return checked.indexOf(n) >= 0; }).concat(checked.filter(function (n) { return old.indexOf(n) < 0; }));
-        var sort = (q("input[name=cw-sort]:checked")[0] || {}).value;
-        var out = {sort: sort, pinned: pinned, muted: q("input[data-mute]:checked").map(function (e) { return e.getAttribute("data-mute"); }),
+        var sort = (q("input[name=cw-sort]:checked")[0] || {}).value, dirEl = q("input[data-sortdir]")[0];
+        var out = {sort: sort, dir: dirEl && dirEl.value, pinned: pinned, muted: q("input[data-mute]:checked").map(function (e) { return e.getAttribute("data-mute"); }),
             hidden: q("input[data-hide]:checked").map(function (e) { return e.getAttribute("data-hide"); })};
         q("input[data-th]").forEach(function (e) { out[e.getAttribute("data-th")] = e.value; });
         return CW.prefs(out);
@@ -395,7 +426,14 @@ if (typeof Ext !== "undefined" && Ext.define) {
                             self.typeTimer = setTimeout(function () { if (!w.isDestroyed) { self.savePrefs(CW.readSettings(root, self.getPrefs())); } }, 600);
                         }
                     });
-                    root.addEventListener("click", function (e) {   // Reset: this metric's two handles back to the defaults
+                    root.addEventListener("click", function (e) {
+                        var seg = e.target && e.target.closest && e.target.closest(".cw-seg label");
+                        if (seg && e.target.tagName !== "INPUT") {   // the label's own click on its radio follows; only the first is handled
+                            var radio = seg.querySelector("input[type=radio]");
+                            if (CW.clickSort(root, radio)) { self.savePrefs(CW.readSettings(root, self.getPrefs())); }
+                            return;
+                        }
+                        // Reset: this metric's two handles back to the defaults
                         var m = e.target && e.target.getAttribute && e.target.getAttribute("data-reset");
                         if (!m) { return; }
                         var lo = root.querySelector("input[data-th=" + m + "Warn]"), hi = root.querySelector("input[data-th=" + m + "High]");

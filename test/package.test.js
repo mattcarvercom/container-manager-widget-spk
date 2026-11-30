@@ -141,27 +141,27 @@ test('settings: the watermark fields are shown and read back', () => {
   assert.equal(r.cpuWarn, 30); assert.equal(r.cpuHigh, 60); assert.equal(r.memWarn, 1024, 'junk falls back to the default');
 });
 
-test('uptime: formatted, shown in each row\'s hover text, and Newest sorts by the real start time', () => {
+test('uptime: formatted, shown in each row\'s hover text, and the Uptime sort uses the real start time', () => {
   const { CW } = load();
   assert.equal(CW.uptime(45e3), '45 s'); assert.equal(CW.uptime(192 * 60e3), '3 h 12 min'); assert.equal(CW.uptime((2 * 24 + 4) * 3600e3), '2 d 4 h'); assert.equal(CW.uptime(-5), '0 s');
   const now = Date.parse('2026-11-30T20:00:00Z'), at = (iso) => ({ Running: true, StartedAt: iso });
   const list = [c('old', at('2026-11-20T20:00:00.123456789Z')), c('new', at('2026-11-30T19:50:00Z')), c('mid', at('2026-11-30T12:00:00Z')), c('down', EXIT(0), 'Exited (0) 3 days ago')];
   const res = [{ name: 'old', cpu: 9, memory: 1, memoryPercent: 1 }, { name: 'new', cpu: 1, memory: 1, memoryPercent: 1 }, { name: 'mid', cpu: 5, memory: 1, memoryPercent: 1 }];
-  const s = CW.summarize(list, res, { sort: 'newest', pinned: [] }, {}, now);
-  assert.equal(JSON.stringify(s.rows.map((r) => r.name)), JSON.stringify(['down', 'new', 'mid', 'old']), 'attention first, then newest started first');
+  const s = CW.summarize(list, res, { sort: 'uptime', pinned: [] }, {}, now);
+  assert.equal(JSON.stringify(s.rows.map((r) => r.name)), JSON.stringify(['down', 'new', 'mid', 'old']), 'attention first, then shortest uptime (newest) first');
   assert.equal(JSON.stringify(CW.summarize(list, res, { sort: 'cpu' }, {}, now).rows.map((r) => r.name).slice(1)), JSON.stringify(['old', 'mid', 'new']));
   const by = (n) => s.rows.find((r) => r.name === n);
   assert.equal(CW.detail(by('new'), now), 'new - Up 10 min'); assert.equal(CW.detail(by('old'), now), 'old - Up 9 d 23 h');
   assert.equal(CW.detail(by('down'), now), 'down - Exited (0) 3 days ago');
   assert.equal(CW.detail({ name: 'p', kind: 'unhealthy', started: now - 3600e3, pinned: true }, now), 'p - Up 1 h 0 min (unhealthy) - pinned');
   assert.match(CW.render(s, false), /ext:qtip="new - Up 10 min"/);
-  assert.equal(CW.prefs({ sort: 'newest' }).sort, 'newest');
+  assert.equal(CW.prefs({ sort: 'newest' }).sort, 'uptime', 'the old name still works'); assert.equal(CW.prefs({ sort: 'newest' }).dir, 'asc');
 });
 
-test('dialog: segmented sort, a pair of handles per metric kept in order, zones drawn, header outside the scrolling body', () => {
+test('dialog: Sort as a segmented control, a pair of handles per metric kept in order, zones drawn, header outside the scrolling body', () => {
   const { CW } = load();
-  const html = CW.settingsHtml(['a'], { sort: 'newest', cpuWarn: 40, cpuHigh: 70 });
-  assert.match(html, /value="newest" checked/); assert.match(html, /<span>Newest<\/span>/);
+  const html = CW.settingsHtml(['a'], { sort: 'uptime', cpuWarn: 40, cpuHigh: 70 });
+  assert.match(html, /value="uptime" checked/); assert.match(html, /<span>Uptime<b class="cw-arrow">&#9650;<\/b><\/span>/); assert.match(html, /<h4>Sort<\/h4>/); assert.doesNotMatch(html, /Order the rest/); assert.doesNotMatch(html, /Newest/);
   assert.equal((html.match(/type="range"/g) || []).length, 4, 'two handles for CPU and two for memory');
   assert.match(html, /data-th="cpuWarn" value="40"/); assert.match(html, /#f0ad2e 40%,70%,#e5484d 70%/, 'the zones follow the handles');
   assert.match(html, /th\{position:sticky;top:0/, 'the header row stays while the list scrolls');
@@ -194,4 +194,29 @@ test('at most five pins: the settings and the card agree, and the extra Pin boxe
   const html = CW.settingsHtml(['a'], null);
   assert.match(html, /title="Pin: always gets a row/); assert.match(html, /title="Mute:/); assert.match(html, /title="Hide:/); assert.doesNotMatch(html, /<h4>Containers<\/h4>/);
   assert.match(html, /data-reset="cpu"/); assert.match(html, /data-reset="mem"/);
+});
+
+test('sort direction: every sort works both ways, starts in its natural direction, and ties fall back to the other figure and the name', () => {
+  const { CW } = load(), now = Date.parse('2026-11-30T20:00:00Z'), at = (iso) => ({ Running: true, StartedAt: iso });
+  const list = [c('a', at('2026-11-30T19:00:00Z')), c('b', at('2026-11-30T19:50:00Z')), c('c', at('2026-11-20T00:00:00Z')), c('d', at('2026-11-30T19:50:00Z'))];
+  const res = [{ name: 'a', cpu: 5, memory: 3e8, memoryPercent: 1 }, { name: 'b', cpu: 1, memory: 1e8, memoryPercent: 1 }, { name: 'c', cpu: 9, memory: 2e8, memoryPercent: 1 }, { name: 'd', cpu: 5, memory: 4e8, memoryPercent: 1 }];
+  const order = (prefs) => JSON.stringify(CW.summarize(list, res, prefs, {}, now).rows.map((r) => r.name));
+  assert.equal(order({ sort: 'cpu' }), JSON.stringify(['c', 'd', 'a', 'b']), 'CPU: biggest first, a tie goes to the bigger memory');
+  assert.equal(order({ sort: 'cpu', dir: 'asc' }), JSON.stringify(['b', 'd', 'a', 'c']), 'reversed: smallest first, the tie rule is unchanged');
+  assert.equal(order({ sort: 'memory' }), JSON.stringify(['d', 'a', 'c', 'b'])); assert.equal(order({ sort: 'memory', dir: 'asc' }), JSON.stringify(['b', 'c', 'a', 'd']));
+  assert.equal(order({ sort: 'name' }), JSON.stringify(['a', 'b', 'c', 'd'])); assert.equal(order({ sort: 'name', dir: 'desc' }), JSON.stringify(['d', 'c', 'b', 'a']));
+  assert.equal(order({ sort: 'uptime' }), JSON.stringify(['b', 'd', 'a', 'c']), 'Uptime ascending: shortest first, so the newest on top'); assert.equal(order({ sort: 'uptime', dir: 'desc' }), JSON.stringify(['c', 'a', 'b', 'd']), 'descending: longest first');
+  assert.equal(CW.prefs({ sort: 'cpu' }).dir, 'desc'); assert.equal(CW.prefs({ sort: 'name' }).dir, 'asc'); assert.equal(CW.prefs({ sort: 'name', dir: 'nonsense' }).dir, 'asc');
+});
+
+test('sort control: clicking the active one reverses it, another is picked in its natural direction, and the choice is read back', () => {
+  const { CW } = load();
+  const arrows = [{ innerHTML: '' }, { innerHTML: '' }], hidden = { value: 'desc' };
+  const root = { querySelector: (q) => (q === 'input[data-sortdir]' ? hidden : null), querySelectorAll: (q) => (q === '.cw-arrow' ? arrows : []) };
+  assert.equal(CW.clickSort(root, { checked: true, value: 'cpu' }), true, 'it only reversed'); assert.equal(hidden.value, 'asc'); assert.equal(arrows[0].innerHTML, '&#9650;');
+  assert.equal(CW.clickSort(root, { checked: true, value: 'cpu' }), true); assert.equal(hidden.value, 'desc'); assert.equal(arrows[1].innerHTML, '&#9660;');
+  assert.equal(CW.clickSort(root, { checked: false, value: 'name' }), false, 'picking another changes the radio, which saves'); assert.equal(hidden.value, 'asc');
+  assert.equal(CW.clickSort(root, { checked: false, value: 'memory' }), false); assert.equal(hidden.value, 'desc');
+  const fake = (sel) => ({ 'input[name=cw-sort]:checked': [{ value: 'uptime' }], 'input[data-sortdir]': [{ value: 'desc' }] }[sel] || []);
+  const r = CW.readSettings({ querySelectorAll: fake }, null); assert.equal(r.sort, 'uptime'); assert.equal(r.dir, 'desc');
 });
