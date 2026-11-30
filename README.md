@@ -5,7 +5,8 @@ A widget for the DSM widget box (the panel on the right of the desktop) that sho
 - **Headline:** "All 19 running", "2 containers need attention", or "17 running, 2 stopped", with a color dot.
 - **Attention first:** crashed, restarting, unhealthy, paused and stopped containers are listed before anything else.
 - **Busiest containers:** the rest of the card lists the containers using the most CPU (or memory, or by name), with their memory.
-- **Settings (the gear):** pin containers so they always get a row, mute one you stopped on purpose so it no longer turns the card yellow, and choose the order. Saved per DSM user.
+- **Graphs and watermarks:** every running container has a small graph beside its CPU and beside its memory (the last five minutes). Figures turn amber and then red past watermarks you set (percent of the NAS), and a container past red is listed and counted as "high usage" even though it runs fine.
+- **Settings (the gear):** pin containers so they always get a row (shown set in, with an accent bar), mute one you stopped on purpose so it no longer turns the card yellow, choose the order, and set the watermarks. Saved per DSM user.
 - **Collapsed (small) view:** the headline only. Minimized, the taskbar button carries the same color dot and tooltip.
 - Click the card to open Container Manager.
 

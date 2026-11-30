@@ -21,10 +21,36 @@
     // that do not count toward "needs attention" ("muted", for the one you stopped on purpose).
     CW.SORTS = {cpu: "CPU", memory: "Memory", name: "Name"};
     CW.ROWS = 5;
+    // Watermarks, in percent of the NAS (CPU, and memory as a share of its RAM): past "warn" a figure turns amber, past "high" red,
+    // and a container past "high" is listed (and counted) like one that needs attention, though it is running fine.
+    CW.DEFAULTS = {cpuWarn: 50, cpuHigh: 80, memWarn: 25, memHigh: 50};
     CW.prefs = function (raw) {
         var names = function (a) { return Array.isArray(a) ? a.filter(function (n) { return typeof n === "string" && n; }).slice(0, 50) : []; };
         raw = raw && typeof raw === "object" ? raw : {};
-        return {sort: CW.SORTS[raw.sort] ? raw.sort : "cpu", pinned: names(raw.pinned), muted: names(raw.muted)};
+        var out = {sort: CW.SORTS[raw.sort] ? raw.sort : "cpu", pinned: names(raw.pinned), muted: names(raw.muted)};
+        ["cpu", "mem"].forEach(function (m) {
+            var warn = Math.round(Number(raw[m + "Warn"])), high = Math.round(Number(raw[m + "High"]));
+            if (!(warn >= 1 && warn <= 100)) { warn = CW.DEFAULTS[m + "Warn"]; }
+            if (!(high >= 1 && high <= 100)) { high = CW.DEFAULTS[m + "High"]; }
+            out[m + "Warn"] = Math.min(warn, high); out[m + "High"] = Math.max(warn, high);
+        });
+        return out;
+    };
+    CW.level = function (value, warn, high) { return value >= high ? "high" : (value >= warn ? "warn" : "ok"); };
+
+    // The last few readings of each container, kept while the page is open, for the little graphs
+    CW.HISTORY = 30;
+    CW.hist = {};
+    CW.record = function (resources) {
+        var seen = {};
+        (resources || []).forEach(function (r) {
+            if (!r || !r.name) { return; }
+            var h = CW.hist[r.name] || (CW.hist[r.name] = {cpu: [], mem: []});
+            seen[r.name] = 1;
+            h.cpu.push(Number(r.cpu) || 0); h.mem.push(Number(r.memoryPercent) || 0);
+            if (h.cpu.length > CW.HISTORY) { h.cpu.shift(); h.mem.shift(); }
+        });
+        Object.keys(CW.hist).forEach(function (n) { if (!seen[n]) { delete CW.hist[n]; } });
     };
     var SORT_FN = {
         cpu: function (a, b) { return (b.cpu - a.cpu) || (b.memory - a.memory) || a.name.localeCompare(b.name); },
@@ -33,36 +59,44 @@
     };
 
     // containers (Container list) and resources (Resource get) to what the card shows: out.rows are the listed containers
-    CW.summarize = function (containers, resources, prefs) {
-        prefs = CW.prefs(prefs);
-        var use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, attention: [], busiest: [], rows: [], names: []};
+    CW.summarize = function (containers, resources, prefs, hist) {
+        prefs = CW.prefs(prefs); hist = hist || {};
+        var use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, attention: [], hotRows: [], busiest: [], rows: [], names: []};
         (resources || []).forEach(function (r) { if (r && r.name) { use[r.name] = r; } });
         (containers || []).forEach(function (c) {
             var kind = CW.classify(c), tone = CW.tone(kind), row = {name: String(c.name || ""), kind: kind, tone: tone, status: String(c.up_status || "")};
             out.names.push(row.name); byName[row.name] = row;
-            if (use[row.name] && (kind === "running" || kind === "unhealthy")) { row.cpu = Number(use[row.name].cpu) || 0; row.memory = Number(use[row.name].memory) || 0; }
+            var u = use[row.name];
+            if (u && (kind === "running" || kind === "unhealthy")) {
+                row.cpu = Number(u.cpu) || 0; row.memory = Number(u.memory) || 0; row.memPct = Number(u.memoryPercent) || 0;
+                row.cpuLevel = CW.level(row.cpu, prefs.cpuWarn, prefs.cpuHigh); row.memLevel = CW.level(row.memPct, prefs.memWarn, prefs.memHigh);
+                row.hot = row.cpuLevel === "high" || row.memLevel === "high";
+                row.cpuHist = (hist[row.name] || {}).cpu || []; row.memHist = (hist[row.name] || {}).mem || [];
+            }
             row.pinned = prefs.pinned.indexOf(row.name) >= 0;
             if (prefs.muted.indexOf(row.name) >= 0) { row.muted = true; return; }   // not counted, not listed unless pinned
             out.total++;
             if (kind === "running" || kind === "unhealthy") { out.running++; }
             if (tone === "bad") { out.problems++; } else if (tone === "warn") { out.stopped++; }
+            if (tone === "ok" && row.hot) { out.hot++; }
             if (row.pinned) { return; }
-            if (tone !== "ok") { out.attention.push(row); } else if (row.cpu !== undefined) { out.busiest.push(row); }
+            if (tone !== "ok") { out.attention.push(row); } else if (row.hot) { out.hotRows.push(row); } else if (row.cpu !== undefined) { out.busiest.push(row); }
         });
         var rank = {bad: 0, warn: 1, ok: 2};
         out.names.sort(function (a, b) { return a.localeCompare(b); });
         out.attention.sort(function (a, b) { return rank[a.tone] - rank[b.tone] || a.name.localeCompare(b.name); });
+        out.hotRows.sort(SORT_FN[prefs.sort === "name" ? "cpu" : prefs.sort]);
         out.busiest.sort(SORT_FN[prefs.sort]);
-        // pinned ones first, in the order they were pinned, whatever they are doing; then what needs attention; then the busiest
+        // pinned ones first, in the order they were pinned, whatever they are doing; then what needs attention; then what runs hot; then the busiest
         prefs.pinned.forEach(function (n) { if (byName[n]) { out.rows.push(byName[n]); } });
-        out.rows = out.rows.concat(out.attention, out.busiest).slice(0, CW.ROWS);
-        out.tone = out.problems ? "bad" : (out.stopped ? "warn" : "ok");
+        out.rows = out.rows.concat(out.attention, out.hotRows, out.busiest).slice(0, CW.ROWS);
+        out.tone = out.problems ? "bad" : (out.stopped || out.hot ? "warn" : "ok");
         return out;
     };
     CW.headline = function (s) {
         if (!s.total) { return "No containers"; }
         if (s.problems) { return s.problems + (s.problems === 1 ? " container needs" : " containers need") + " attention"; }
-        if (s.stopped) { return s.running + " running, " + s.stopped + " stopped"; }
+        if (s.stopped || s.hot) { return [s.running + " running"].concat(s.stopped ? [s.stopped + " stopped"] : [], s.hot ? [s.hot + " high usage"] : []).join(", "); }
         return "All " + s.total + " running";
     };
     CW.memory = function (bytes) {
@@ -85,7 +119,8 @@
     CW.load = function (prefs) {
         return api("SYNO.Docker.Container", "list", {limit: "-1", offset: "0", type: "all"}).then(function (list) {
             return api("SYNO.Docker.Container.Resource", "get").catch(function () { return {}; }).then(function (res) {
-                return CW.summarize(list.containers, res.resources, prefs);
+                CW.record(res.resources);
+                return CW.summarize(list.containers, res.resources, prefs, CW.hist);
             });
         });
     };
@@ -100,17 +135,37 @@
     function esc(t) { return String(t).replace(/[&<>"']/g, function (ch) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]; }); }
     var ROW = "display:flex;align-items:center;gap:8px;height:22px;font-size:12px;white-space:nowrap;";
     var GEAR = "<span data-act=\"settings\" ext:qtip=\"Settings\" style=\"flex:none;margin-left:auto;padding:0 2px;font-size:15px;opacity:.7;cursor:pointer;\">&#9881;</span>";
-    function rowHtml(r) {
-        var rt = TONES[r.tone], pin = r.pinned ? "<span ext:qtip=\"Pinned\" style=\"flex:none;opacity:.55;font-size:10px;\">&#9733;</span>" : "";
-        var dot = "<span style=\"flex:none;width:7px;height:7px;border-radius:50%;background:" + rt.dot + ";\"></span>";
+    // a small line of the last readings; the line takes the color of the latest level, and the watermarks are drawn when in range
+    var LEVEL_TONE = {ok: "ok", warn: "warn", high: "bad"}, SPARK_W = 30, SPARK_H = 12;
+    CW.spark = function (values, floor, level, warn, high) {
+        var v = (values || []).slice(-CW.HISTORY);
+        if (v.length < 2) { return "<span style=\"flex:none;width:" + SPARK_W + "px;\"></span>"; }
+        var max = Math.max.apply(null, v.concat([floor])) * 1.15, pts = [];
+        v.forEach(function (x, i) { pts.push((i * (SPARK_W - 2) / (v.length - 1) + 1).toFixed(1) + "," + (SPARK_H - 1 - (Math.min(x, max) / max) * (SPARK_H - 2)).toFixed(1)); });
+        var marks = "";
+        [[warn, "#f0ad2e"], [high, "#e5484d"]].forEach(function (m) {
+            if (m[0] <= max) { var y = (SPARK_H - 1 - (m[0] / max) * (SPARK_H - 2)).toFixed(1); marks += "<line x1=\"0\" x2=\"" + SPARK_W + "\" y1=\"" + y + "\" y2=\"" + y + "\" stroke=\"" + m[1] + "\" stroke-width=\".7\" stroke-dasharray=\"2 2\" opacity=\".7\"/>"; }
+        });
+        return "<svg class=\"cw-spark\" width=\"" + SPARK_W + "\" height=\"" + SPARK_H + "\" viewBox=\"0 0 " + SPARK_W + " " + SPARK_H + "\" style=\"flex:none;\">" + marks +
+            "<polyline points=\"" + pts.join(" ") + "\" fill=\"none\" stroke=\"" + TONES[LEVEL_TONE[level]].dot + "\" stroke-width=\"1.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></svg>";
+    };
+    var NUM = "flex:none;font-family:Monaco,Consolas,monospace;font-size:11px;text-align:right;";
+    function rowHtml(r, p) {
+        p = p || CW.prefs(null);
+        var rt = TONES[r.tone];
+        var dot = "<span style=\"flex:none;width:7px;height:7px;border-radius:50%;background:" + (r.hot ? TONES.bad.dot : rt.dot) + ";\"></span>";
         var name = "<span style=\"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;\">" + esc(r.name) + "</span>";
-        var tail = r.cpu !== undefined
-            ? "<span style=\"flex:none;font-family:Monaco,Consolas,monospace;opacity:.75;\">" + esc(CW.cpu(r.cpu)) + "</span>" +
-              "<span style=\"flex:none;width:62px;text-align:right;font-family:Monaco,Consolas,monospace;opacity:.75;\">" + esc(CW.memory(r.memory)) + "</span>"
-            : "<span style=\"flex:none;color:" + rt.fg + ";\">" + esc(r.kind) + "</span>";
-        return "<div style=\"" + ROW + "\">" + dot + name + pin + tail + "</div>";
+        var tail;
+        if (r.cpu !== undefined) {
+            var fg = function (level) { return level === "ok" ? "opacity:.8;" : "font-weight:bold;color:" + TONES[LEVEL_TONE[level]].dot + ";"; };
+            tail = CW.spark(r.cpuHist, 5, r.cpuLevel, p.cpuWarn, p.cpuHigh) + "<span style=\"" + NUM + "width:34px;" + fg(r.cpuLevel) + "\">" + esc(CW.cpu(r.cpu)) + "</span>" +
+                CW.spark(r.memHist, 2, r.memLevel, p.memWarn, p.memHigh) + "<span style=\"" + NUM + "width:50px;" + fg(r.memLevel) + "\">" + esc(CW.memory(r.memory)) + "</span>";
+        } else { tail = "<span style=\"flex:none;color:" + rt.fg + ";\">" + esc(r.kind) + "</span>"; }
+        // a pinned row is set in: a soft background and an accent bar on its left edge, so the graphs keep their room
+        var inset = r.pinned ? "margin:0 -5px;padding:0 5px;border-radius:4px;background:rgba(128,150,255,.2);box-shadow:inset 3px 0 0 rgba(128,160,255,.95);" : "";
+        return "<div" + (r.pinned ? " ext:qtip=\"Pinned\"" : "") + " style=\"" + ROW.replace("gap:8px", "gap:6px") + inset + "\">" + dot + name + tail + "</div>";
     }
-    CW.render = function (s, compact, error) {
+    CW.render = function (s, compact, error, prefs) {
         var head = "display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;";
         if (error) {
             return "<div style=\"" + head + "background:rgba(128,128,128,.14);\" ext:qtip=\"Open Container Manager\">" + esc(error) + "</div>";
@@ -120,7 +175,8 @@
         var html = "<div style=\"" + head + "background:" + t.bg + ";color:" + t.fg + ";\" ext:qtip=\"Open Container Manager\">" +
             "<span style=\"flex:none;width:9px;height:9px;border-radius:50%;background:" + t.dot + ";\"></span><b>" + esc(CW.headline(s)) + "</b>" + GEAR + "</div>";
         if (compact) { return html; }
-        return html + "<div style=\"margin-top:6px;\">" + s.rows.map(rowHtml).join("") + "</div>";
+        var pr = CW.prefs(prefs);
+        return html + "<div style=\"margin-top:6px;\">" + s.rows.map(function (r) { return rowHtml(r, pr); }).join("") + "</div>";
     };
 
     // ---- the settings dialog body ---------------------------------------------------------------------------------------
@@ -135,9 +191,14 @@
                 "<td style=\"text-align:center;\"><input type=\"checkbox\" data-mute=\"" + esc(n) + "\"" + (prefs.muted.indexOf(n) >= 0 ? " checked" : "") + "></td></tr>";
         }).join("");
         return "<div style=\"padding:12px 14px;font-size:12px;\"><div style=\"margin-bottom:10px;\"><b>Order the rest by</b><br>" + sorts + "</div>" +
-            "<div style=\"max-height:260px;overflow:auto;\"><table style=\"border-collapse:collapse;width:100%;\"><thead><tr><th style=\"text-align:left;\">Container</th>" +
+            "<div style=\"margin-bottom:10px;\"><b>Highlight when usage passes</b> (percent of the NAS)<br>" +
+            [["CPU", "cpu"], ["Memory", "mem"]].map(function (m) {
+                return "<div style=\"margin-top:4px;\">" + m[0] + ": <span style=\"color:#c98a00;\">amber</span> <input type=\"number\" min=\"1\" max=\"100\" data-th=\"" + m[1] + "Warn\" value=\"" + prefs[m[1] + "Warn"] + "\" style=\"width:52px;\"> " +
+                    "<span style=\"color:#e5484d;\">red</span> <input type=\"number\" min=\"1\" max=\"100\" data-th=\"" + m[1] + "High\" value=\"" + prefs[m[1] + "High"] + "\" style=\"width:52px;\"></div>";
+            }).join("") + "</div>" +
+            "<div style=\"max-height:190px;overflow:auto;\"><table style=\"border-collapse:collapse;width:100%;\"><thead><tr><th style=\"text-align:left;\">Container</th>" +
             "<th ext:qtip=\"Always listed first, whatever it is doing\">Pin</th><th ext:qtip=\"Does not count toward needs attention\">Mute</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
-            "<div style=\"margin-top:8px;opacity:.7;\">Pinned containers always get a row. A muted one, such as a container you stopped on purpose, no longer turns the card yellow or red.</div></div>";
+            "<div style=\"margin-top:8px;opacity:.7;\">Pinned containers always get a row. A container past a red watermark is listed and counted as high usage. A muted one, such as a container you stopped on purpose, no longer turns the card yellow or red.</div></div>";
     };
     // what the dialog's controls say, as prefs (order of pins kept as they were, new pins last)
     CW.readSettings = function (root, before) {
@@ -146,7 +207,9 @@
         var old = CW.prefs(before).pinned;
         var pinned = old.filter(function (n) { return checked.indexOf(n) >= 0; }).concat(checked.filter(function (n) { return old.indexOf(n) < 0; }));
         var sort = (q("input[name=cw-sort]:checked")[0] || {}).value;
-        return CW.prefs({sort: sort, pinned: pinned, muted: q("input[data-mute]:checked").map(function (e) { return e.getAttribute("data-mute"); })});
+        var out = {sort: sort, pinned: pinned, muted: q("input[data-mute]:checked").map(function (e) { return e.getAttribute("data-mute"); })};
+        q("input[data-th]").forEach(function (e) { out[e.getAttribute("data-th")] = e.value; });
+        return CW.prefs(out);
     };
 })();
 
@@ -217,8 +280,8 @@ if (typeof Ext !== "undefined" && Ext.define) {
             var self = this, CW = window.ContainerWidget;
             if (this.dialog && !this.dialog.isDestroyed) { this.dialog.toFront(); return; }
             var names = (this.summary && this.summary.names) || [];
-            this.dialog = new Ext.Window({
-                title: "Containers", width: 380, modal: false, resizable: false, constrain: true, bodyStyle: "background:transparent;",
+            this.dialog = new (SYNO.SDS.ModalWindow || Ext.Window)({
+                title: "Containers", width: 400, closable: true, resizable: false, constrain: true, autoHeight: true,
                 html: CW.settingsHtml(names, this.getPrefs()),
                 listeners: {afterrender: function (w) {
                     w.body.dom.addEventListener("change", function () { self.savePrefs(CW.readSettings(w.body.dom, self.getPrefs())); });
@@ -229,7 +292,7 @@ if (typeof Ext !== "undefined" && Ext.define) {
         paint: function () {
             var body = this.getComponent("body"), CW = window.ContainerWidget;
             if (this.isDestroyed || !body || !body.body) { return; }
-            body.body.update(CW.render(this.summary, this.compact, this.error));
+            body.body.update(CW.render(this.summary, this.compact, this.error, this.getPrefs()));
             if (this.taskButton && this.taskButton.setStatus) { this.taskButton.setStatus(this.summary); }
         },
         doCollapse: function () { this.compact = true; this.getEl().setHeight(this.COMPACT); this.doLayout(); this.paint(); },
