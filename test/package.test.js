@@ -48,10 +48,51 @@ test('formatting and drawing: sizes, escaping, compact mode, errors', () => {
   assert.doesNotMatch(CW.render(s, true), /MB/, 'compact: the headline only'); assert.match(CW.render(s, true), /All 2 running/);
   assert.match(CW.render(null, false, 'Container Manager is not available'), /not available/);
   assert.equal((CW.render(s, false).match(/<div style="display:flex;align-items:center;gap:8px;height:22px/g) || []).length, 1, 'only the containers with data are listed');
+  assert.match(CW.render(s, true), /data-act="settings"/, 'the gear is on the compact card too');
 });
 
 test('nothing is fetched from outside DSM and the widget has no service', () => {
   const js = read('container-widget.js');
   assert.doesNotMatch(js, /https?:\/\/|cdn\./i); assert.match(js, /\/webapi\/entry\.cgi/);
   assert.match(fs.readFileSync(path.join(APP, '..', '..', 'Makefile'), 'utf8'), /STARTABLE = no/);
+});
+
+const many = () => ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => c(n, RUN));
+const use = () => [{ name: 'a', cpu: 1, memory: 7e8 }, { name: 'b', cpu: 9, memory: 1e8 }, { name: 'c', cpu: 5, memory: 4e8 }, { name: 'd', cpu: 3, memory: 2e8 }, { name: 'e', cpu: 2, memory: 3e8 }, { name: 'f', cpu: 4, memory: 5e8 }, { name: 'g', cpu: 0.1, memory: 6e8 }];
+const names = (s) => JSON.stringify(s.rows.map((r) => r.name));
+
+test('rows: at most five, sorted by the chosen order', () => {
+  const { CW } = load();
+  assert.equal(names(CW.summarize(many(), use())), JSON.stringify(['b', 'c', 'f', 'd', 'e']), 'CPU by default');
+  assert.equal(names(CW.summarize(many(), use(), { sort: 'memory' })), JSON.stringify(['a', 'g', 'f', 'c', 'e']));
+  assert.equal(names(CW.summarize(many(), use(), { sort: 'name' })), JSON.stringify(['a', 'b', 'c', 'd', 'e']));
+  assert.equal(CW.prefs({ sort: 'bogus', pinned: 'x', muted: [1, 'ok'] }).sort, 'cpu'); assert.equal(CW.prefs(null).pinned.length, 0); assert.equal(CW.prefs({ muted: [1, 'ok'] }).muted[0], 'ok');
+});
+
+test('pinned containers always get the first rows, in pin order, whatever they are doing', () => {
+  const { CW } = load();
+  const list = many().concat([c('vital', EXIT(1))]);
+  const s = CW.summarize(list, use(), { pinned: ['vital', 'g'] });
+  assert.equal(names(s), JSON.stringify(['vital', 'g', 'b', 'c', 'f']));
+  assert.equal(s.rows[0].pinned, true); assert.equal(s.rows[0].kind, 'crashed'); assert.equal(s.problems, 1, 'a pinned problem still counts');
+  assert.equal(names(CW.summarize(many(), use(), { pinned: ['gone', 'g'] })), JSON.stringify(['g', 'b', 'c', 'f', 'd']), 'a pin that no longer exists is skipped');
+});
+
+test('muted containers do not count or show, unless pinned; a stopped-on-purpose one no longer makes the card yellow', () => {
+  const { CW } = load();
+  const list = [c('a', RUN), c('off', EXIT(0)), c('bad', EXIT(1))];
+  assert.equal(CW.headline(CW.summarize(list, [])), '1 container needs attention');
+  const m = CW.summarize(list, [{ name: 'a', cpu: 1, memory: 1e6 }], { muted: ['off', 'bad'] });
+  assert.equal(m.tone, 'ok'); assert.equal(CW.headline(m), 'All 1 running'); assert.equal(names(m), JSON.stringify(['a']), 'muted rows are not listed');
+  assert.equal(names(CW.summarize(list, [], { muted: ['off'], pinned: ['off'] })), JSON.stringify(['off', 'bad']), 'a pinned muted one is listed but still not counted');
+  assert.equal(CW.summarize(list, [], { muted: ['off'] }).names.length, 3, 'the settings list still has every container');
+});
+
+test('settings: the dialog reflects the choices and reads them back, keeping the pin order', () => {
+  const { CW } = load();
+  const html = CW.settingsHtml(['a', '<b>'], { sort: 'memory', pinned: ['a'], muted: ['<b>'] });
+  assert.doesNotMatch(html, /data-pin="<b>/); assert.match(html, /value="memory" checked/); assert.match(html, /data-pin="a" checked/); assert.match(html, /data-mute="&lt;b&gt;" checked/);
+  const fake = (sel) => ({ 'input[data-pin]:checked': [{ getAttribute: () => 'z' }, { getAttribute: () => 'a' }], 'input[name=cw-sort]:checked': [{ value: 'name' }], 'input[data-mute]:checked': [] }[sel] || []);
+  const r = CW.readSettings({ querySelectorAll: fake }, { pinned: ['a'] });
+  assert.equal(r.sort, 'name'); assert.equal(JSON.stringify(r.pinned), JSON.stringify(['a', 'z']), 'old pins keep their place, new ones go last'); assert.equal(r.muted.length, 0);
 });
