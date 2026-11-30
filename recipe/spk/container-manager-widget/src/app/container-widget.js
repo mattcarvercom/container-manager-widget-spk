@@ -321,7 +321,7 @@
         return "<div class=\"cw-dlg\"><style>" + DLG_CSS + "</style>" +
             "<div class=\"cw-sec\"><h4>Sort</h4><div class=\"cw-seg\">" + sorts + "</div></div>" +
             "<div class=\"cw-sec\"><h4>Highlight when usage passes</h4>" + slider("CPU", "cpu") + slider("Memory", "mem") +
-            "<p class=\"cw-note\">CPU in percent of the NAS, memory in MB. Drag a handle or type a figure. <span style=\"color:#f0ad2e\">Amber</span> first, then <span style=\"color:#e5484d\">red</span>: a container past red is listed and counted as high usage.</p></div>" +
+            "<p class=\"cw-note\">CPU in percent of the NAS, memory in MB. Drag a handle or type a figure. <span style=\"color:#c98a00\">Amber</span> first, then <span style=\"color:#e5484d\">red</span>: a container past red is listed and counted as high usage.</p></div>" +
             "<div class=\"cw-sec\"><div class=\"cw-list\"><table><colgroup><col><col style=\"width:56px\"><col style=\"width:56px\"><col style=\"width:56px\"></colgroup>" +
             "<thead><tr><th>Container</th><th title=\"Pin: always gets a row at the top of the card, whatever it is doing (up to " + CW.ROWS + ").\">Pin</th>" +
             "<th title=\"Mute: never raises an alert and is not counted, for one you stopped on purpose. A running one is still listed by usage.\">Mute</th><th title=\"Hide: never shown on the card and not counted.\">Hide</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
