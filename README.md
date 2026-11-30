@@ -1,0 +1,21 @@
+# Container Manager Widget
+
+A widget for the DSM widget box (the panel on the right of the desktop) that shows your containers at a glance, which DSM's Container Manager does not provide.
+
+- **Headline:** "All 19 running", "2 containers need attention", or "17 running, 2 stopped", with a color dot.
+- **Attention first:** crashed, restarting, unhealthy, paused and stopped containers are listed before anything else.
+- **Busiest containers:** the rest of the card lists the containers using the most CPU, with their memory.
+- **Collapsed (small) view:** the headline only. Minimized, the taskbar button carries the same color dot and tooltip.
+- Click the card to open Container Manager.
+
+It reads Container Manager's own web API in your signed-in session. There is no service, no extra login, and nothing leaves the NAS. Like Container Manager, it is for administrators.
+
+Add it with the **+** button in the widget box. Requires DSM 7.2 and Container Manager.
+
+## Notes
+
+DSM's widget box is not a documented API, so a DSM update could change it. The widget then shows nothing; it never breaks the desktop.
+
+## Develop
+
+`node --test test/package.test.js` runs the checks that need no DSM. The package is an spksrc recipe in `recipe/spk/container-manager-widget`.
