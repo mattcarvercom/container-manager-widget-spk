@@ -81,5 +81,5 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             && gh release upload "$GITHUB_REF_NAME" dist/*.spk dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY" \
             || gh release create "$GITHUB_REF_NAME" dist/*.spk dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
-                 --title "Dark Mode for DSM ${GITHUB_REF_NAME#v}" \
+                 --title "Container Manager Widget ${GITHUB_REF_NAME#v}" \
                  --notes "Install: Package Center > Manual Install. Needs DSM 7.2 or later. One file for every CPU. Preview: tested on DSM 7.4 only. See CHANGELOG.md. Checksums in SHA256SUMS."
