@@ -158,11 +158,37 @@
             return j.data || {};
         });
     }
+    // Resource get reports the cgroup's raw usage, which counts the page cache: a container that reads large files (a media
+    // server) shows many GB while holding a few hundred MB. Container stats has the cgroup's breakdown; usage less the
+    // inactive file cache is what "docker stats" and Container Manager show, so that replaces it when the stats are there.
+    CW.workingSet = function (st) {
+        var m = st && st.memory_stats, u = m && Number(m.usage);
+        if (!(u > 0)) { return null; }
+        var f = m.stats && (Number(m.stats.total_inactive_file) || Number(m.stats.inactive_file)) || 0;
+        return Math.max(0, u - Math.min(f, u));
+    };
+    // resources: Resource get's rows; containers: the list (for the ids); stats: Container stats keyed by container id
+    CW.adjust = function (resources, containers, stats) {
+        var id = {};
+        (containers || []).forEach(function (c) { if (c && c.name && c.id) { id[c.name] = c.id; } });
+        return (resources || []).map(function (r) {
+            var w = r && stats ? CW.workingSet(stats[id[r.name]]) : null;
+            if (w === null) { return r; }
+            var o = Object.assign({}, r);
+            o.memoryPercent = r.memory > 0 && r.memoryPercent > 0 ? r.memoryPercent * w / r.memory : r.memoryPercent;
+            o.memory = w;
+            return o;
+        });
+    };
     CW.load = function (prefs) {
         return api("SYNO.Docker.Container", "list", {limit: "-1", offset: "0", type: "all"}).then(function (list) {
-            return api("SYNO.Docker.Container.Resource", "get").catch(function () { return {}; }).then(function (res) {
-                CW.record(res.resources);
-                return CW.summarize(list.containers, res.resources, prefs, CW.hist);
+            return Promise.all([
+                api("SYNO.Docker.Container.Resource", "get").catch(function () { return {}; }),
+                api("SYNO.Docker.Container", "stats").catch(function () { return {}; })
+            ]).then(function (got) {
+                var resources = CW.adjust(got[0].resources, list.containers, got[1]);
+                CW.record(resources);
+                return CW.summarize(list.containers, resources, prefs, CW.hist);
             });
         });
     };

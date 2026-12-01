@@ -220,3 +220,16 @@ test('sort control: clicking the active one reverses it, another is picked in it
   const fake = (sel) => ({ 'input[name=cw-sort]:checked': [{ value: 'uptime' }], 'input[data-sortdir]': [{ value: 'desc' }] }[sel] || []);
   const r = CW.readSettings({ querySelectorAll: fake }, null); assert.equal(r.sort, 'uptime'); assert.equal(r.dir, 'desc');
 });
+
+test('memory is usage less the inactive file cache (what docker stats shows), not the raw cgroup usage that counts the page cache', () => {
+  const { CW } = load(), MB = 1048576;
+  const stats = { id1: { memory_stats: { usage: 10240 * MB, stats: { total_inactive_file: 9577 * MB } } }, id2: { memory_stats: { usage: 100 * MB, stats: {} } } };
+  const list = [{ name: 'jellyfin', id: 'id1' }, { name: 'plain', id: 'id2' }, { name: 'nostats', id: 'id3' }];
+  const res = [{ name: 'jellyfin', cpu: 1, memory: 10240 * MB, memoryPercent: 80 }, { name: 'plain', memory: 100 * MB, memoryPercent: 1 }, { name: 'nostats', memory: 5 * MB, memoryPercent: 0.1 }];
+  const out = CW.adjust(res, list, stats);
+  assert.equal(Math.round(out[0].memory / MB), 663); assert.ok(Math.abs(out[0].memoryPercent - 80 * 663 / 10240) < 0.01);
+  assert.equal(out[1].memory, 100 * MB, 'no cache figure: usage as is'); assert.equal(JSON.stringify(out[2]), JSON.stringify(res[2]), 'no stats for it: left alone');
+  assert.equal(res[0].memory, 10240 * MB, 'the input is not changed');
+  const J = JSON.stringify; assert.equal(J(CW.adjust(res, list, {})), J(res)); assert.equal(J(CW.adjust(res, list, undefined)), J(res)); assert.equal(J(CW.adjust(undefined, list, stats)), '[]');
+  assert.equal(CW.workingSet({ memory_stats: { usage: 5, stats: { total_inactive_file: 9 } } }), 0, 'never negative');
+});

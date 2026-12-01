@@ -1,6 +1,6 @@
 SPK_NAME = container-manager-widget
 SPK_VERS = 0.1.0
-SPK_REV = 1
+SPK_REV = 2
 SPK_ICON = src/container-manager-widget.png
 
 # Plain files for the DSM desktop (no service, no program): one package for every CPU

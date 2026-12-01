@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-2
+
+- Memory is now what the container really holds (usage less the reclaimable file cache, the figure `docker stats` and Container Manager show). Before, a container that reads large files, such as a media server, could show many GB because DSM's per-container figure counts the page cache. The memory watermarks and the Memory sort use the same number.
+
 ## 0.1.0
 
 First preview.
