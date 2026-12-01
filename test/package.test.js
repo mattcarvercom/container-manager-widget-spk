@@ -233,3 +233,23 @@ test('memory is usage less the inactive file cache (what docker stats shows), no
   const J = JSON.stringify; assert.equal(J(CW.adjust(res, list, {})), J(res)); assert.equal(J(CW.adjust(res, list, undefined)), J(res)); assert.equal(J(CW.adjust(undefined, list, stats)), '[]');
   assert.equal(CW.workingSet({ memory_stats: { usage: 5, stats: { total_inactive_file: 9 } } }), 0, 'never negative');
 });
+
+test('image updates: Container Manager\'s upgradable images flag their running containers, counted once per image, with a blue note and no change of status color', () => {
+  const { CW } = load();
+  const images = [{ repository: 'jgraph/drawio', tags: ['latest'], upgradable: true }, { repository: 'redis', tags: ['8'], upgradable: true }, { repository: 'grafana/grafana', tags: ['latest'], upgradable: false }];
+  const cc = (name, image, State = RUN) => ({ name, State, image, up_status: '' });
+  const list = [cc('draw', 'jgraph/drawio:latest'), cc('draw2', 'jgraph/drawio'), cc('graf', 'grafana/grafana:latest'), cc('rd', 'redis:8'), cc('old', 'jgraph/drawio:latest', EXIT(0))];
+  const res = [{ name: 'graf', cpu: 9, memory: 9e8 }, { name: 'draw', cpu: 1, memory: 1e6 }];
+  const s = CW.summarize(list, res, undefined, undefined, undefined, images);
+  assert.equal(s.updates, 2, 'two images, though three running containers use them');
+  const running = CW.summarize(list.slice(0, 4), res, undefined, undefined, undefined, images); assert.equal(running.tone, 'ok', 'an update is not a problem'); assert.equal(CW.headline(running), 'All 4 running');
+  assert.equal(CW.updateText(s), '↑ 2 updates'); assert.equal(CW.updateText(Object.assign({}, s, { updates: 1 })), '↑ 1 update'); assert.equal(CW.updateText(CW.summarize(list, res)), '');
+  const by = Object.fromEntries(s.rows.map((r) => [r.name, r])); assert.ok(by.draw.update && by.draw2.update && by.rd.update); assert.ok(!by.graf.update);
+  assert.ok(!s.rows.find((r) => r.name === 'old' && r.update), 'a stopped container does not count');
+  assert.equal(running.rows.map((r) => r.name).slice(0, 3).join(), 'draw,draw2,rd', 'the ones with an update are listed ahead of the busiest, by name');
+  assert.match(CW.detail(by.draw, 0), /image update available/);
+  const html = CW.render(s, false, null, undefined); assert.match(html, /↑ 2 updates/); assert.match(html, /Image update available/);
+  assert.equal(CW.render(CW.summarize(list, res, undefined, undefined, undefined, []), false, null, undefined).includes('Image update available'), false);
+  const muted = CW.summarize(list, res, { muted: ['draw', 'draw2', 'rd'] }, undefined, undefined, images); assert.equal(muted.updates, 0, 'muted ones are not counted');
+  assert.equal(CW.imageKey('redis'), 'redis:latest'); assert.equal(CW.imageKey('ghcr.io/a/b@sha256:abc'), 'ghcr.io/a/b:latest'); assert.equal(CW.imageKey('localhost:5000/x'), 'localhost:5000/x:latest');
+});

@@ -87,13 +87,26 @@
     CW.detail = function (r, now) {
         var text = r.started && now ? "Up " + CW.uptime(now - r.started) : r.status;
         if (r.kind === "unhealthy") { text += " (unhealthy)"; } else if (r.kind === "restarting" || r.kind === "paused") { text += " (" + r.kind + ")"; }
-        return r.name + (text ? " - " + text : "") + (r.pinned ? " - pinned" : "");
+        return r.name + (text ? " - " + text : "") + (r.pinned ? " - pinned" : "") + (r.update ? " - image update available" : "");
     };
 
-    // containers (Container list) and resources (Resource get) to what the card shows: out.rows are the listed containers
-    CW.summarize = function (containers, resources, prefs, hist, now) {
+    // "repo:tag" the way Container Manager's image list writes it; a bare name is :latest, a digest is dropped
+    CW.imageKey = function (ref) {
+        ref = String(ref || "").replace(/@.*$/, "");
+        return ref && !/:[^\/]*$/.test(ref) ? ref + ":latest" : ref;
+    };
+    // the set of image keys Container Manager says have an update (Image list: upgradable)
+    CW.upgradable = function (images) {
+        var set = {};
+        (images || []).forEach(function (im) {
+            if (im && im.upgradable === true) { (im.tags || []).forEach(function (t) { set[CW.imageKey(im.repository + ":" + t)] = true; }); }
+        });
+        return set;
+    };
+    // containers (Container list), resources (Resource get) and images (Image list) to what the card shows: out.rows are the listed containers
+    CW.summarize = function (containers, resources, prefs, hist, now, images) {
         prefs = CW.prefs(prefs); hist = hist || {}; out_now = now || Date.now();
-        var out_now, use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, attention: [], hotRows: [], busiest: [], rows: [], names: []};
+        var out_now, use = {}, byName = {}, out = {total: 0, running: 0, stopped: 0, problems: 0, hot: 0, updates: 0, attention: [], hotRows: [], updateRows: [], busiest: [], rows: [], names: []}, upg = CW.upgradable(images), upImages = {};
         (resources || []).forEach(function (r) {
             if (r && r.name) { use[r.name] = r; }
             if (r && r.memoryPercent > 0 && r.memory > 0) { out.totalMem = Math.max(out.totalMem || 0, r.memory / (r.memoryPercent / 100)); }   // the NAS's RAM, as the percent implies
@@ -117,20 +130,25 @@
                 return;
             }
             out.total++;
-            if (kind === "running" || kind === "unhealthy") { out.running++; }
+            if (kind === "running" || kind === "unhealthy") {
+                out.running++;
+                if (upg[CW.imageKey(c.image)]) { row.update = true; upImages[CW.imageKey(c.image)] = true; }   // an update counts once per image, as Container Manager counts it
+            }
             if (tone === "bad") { out.problems++; } else if (tone === "warn") { out.stopped++; }
             if (tone === "ok" && row.hot) { out.hot++; }
             if (row.pinned) { return; }
-            if (tone !== "ok") { out.attention.push(row); } else if (row.hot) { out.hotRows.push(row); } else if (row.cpu !== undefined) { out.busiest.push(row); }
+            if (tone !== "ok") { out.attention.push(row); } else if (row.hot) { out.hotRows.push(row); } else if (row.update) { out.updateRows.push(row); } else if (row.cpu !== undefined) { out.busiest.push(row); }
         });
         var rank = {bad: 0, warn: 1, ok: 2};
         out.names.sort(function (a, b) { return a.localeCompare(b); });
         out.attention.sort(function (a, b) { return rank[a.tone] - rank[b.tone] || a.name.localeCompare(b.name); });
         out.hotRows.sort(prefs.sort === "name" ? CW.comparator("cpu", "desc", out_now) : CW.comparator(prefs.sort, prefs.dir, out_now));   // by name, the hot ones go by CPU
+        out.updateRows.sort(function (a, b) { return a.name.localeCompare(b.name); });
+        out.updates = Object.keys(upImages).length;
         out.busiest.sort(CW.comparator(prefs.sort, prefs.dir, out_now));
-        // pinned ones first, in the order they were pinned, whatever they are doing; then what needs attention; then what runs hot; then the busiest
+        // pinned ones first, in the order they were pinned, whatever they are doing; then what needs attention; then what runs hot; then the ones with an image update; then the busiest
         prefs.pinned.forEach(function (n) { if (byName[n]) { out.rows.push(byName[n]); } });
-        out.rows = out.rows.concat(out.attention, out.hotRows, out.busiest).slice(0, CW.ROWS);
+        out.rows = out.rows.concat(out.attention, out.hotRows, out.updateRows, out.busiest).slice(0, CW.ROWS);
         out.tone = out.problems ? "bad" : (out.stopped || out.hot ? "warn" : "ok");
         out.now = out_now;
         return out;
@@ -141,6 +159,8 @@
         if (s.stopped || s.hot) { return [s.running + " running"].concat(s.stopped ? [s.stopped + " stopped"] : [], s.hot ? [s.hot + " high usage"] : []).join(", "); }
         return "All " + s.total + " running";
     };
+    // the blue note beside the headline: an update is not a problem, so the status color stays as it is
+    CW.updateText = function (s) { return s && s.updates ? "\u2191 " + s.updates + (s.updates === 1 ? " update" : " updates") : ""; };
     CW.memory = function (bytes) {
         var mb = bytes / 1048576;
         return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
@@ -184,11 +204,12 @@
         return api("SYNO.Docker.Container", "list", {limit: "-1", offset: "0", type: "all"}).then(function (list) {
             return Promise.all([
                 api("SYNO.Docker.Container.Resource", "get").catch(function () { return {}; }),
-                api("SYNO.Docker.Container", "stats").catch(function () { return {}; })
+                api("SYNO.Docker.Container", "stats").catch(function () { return {}; }),
+                api("SYNO.Docker.Image", "list", {limit: "-1", offset: "0"}).catch(function () { return {}; })
             ]).then(function (got) {
                 var resources = CW.adjust(got[0].resources, list.containers, got[1]);
                 CW.record(resources);
-                return CW.summarize(list.containers, resources, prefs, CW.hist);
+                return CW.summarize(list.containers, resources, prefs, CW.hist, undefined, got[2].images);
             });
         });
     };
@@ -200,6 +221,7 @@
         ok: {bg: "rgba(58,197,105,.14)", fg: "#1d7a45", dot: "#3ac569"}
     };
     CW.TONES = TONES;
+    var UPDATE = "#2f7de1";
     function esc(t) { return String(t).replace(/[&<>"']/g, function (ch) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]; }); }
     var ROW = "display:flex;align-items:center;gap:8px;height:22px;font-size:12px;white-space:nowrap;";
     var GEAR = "<span data-act=\"settings\" ext:qtip=\"Customize Widget\" style=\"flex:none;margin-left:auto;padding:0 2px;font-size:15px;opacity:.7;cursor:pointer;\">&#9881;</span>";
@@ -222,6 +244,7 @@
         p = p || CW.prefs(null);
         var rt = TONES[r.tone];
         var dot = "<span style=\"flex:none;width:7px;height:7px;border-radius:50%;background:" + (r.hot ? TONES.bad.dot : rt.dot) + ";\"></span>";
+        var up = r.update ? "<span ext:qtip=\"Image update available\" style=\"flex:none;color:" + UPDATE + ";font-weight:bold;\">&#8593;</span>" : "";
         var name = "<span style=\"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;\">" + esc(r.name) + "</span>";
         var tail;
         if (r.cpu !== undefined) {
@@ -231,7 +254,7 @@
         } else { tail = "<span style=\"flex:none;color:" + rt.fg + ";\">" + esc(r.kind) + "</span>"; }
         // a pinned row is set in: a soft background and an accent bar on its left edge, so the graphs keep their room
         var inset = r.pinned ? "margin:0 -5px;padding:0 5px;border-radius:4px;background:rgba(128,150,255,.2);box-shadow:inset 3px 0 0 rgba(128,160,255,.95);" : "";
-        return "<div ext:qtip=\"" + esc(CW.detail(r, now)) + "\" style=\"" + ROW.replace("gap:8px", "gap:6px") + inset + "\">" + dot + name + tail + "</div>";
+        return "<div ext:qtip=\"" + esc(CW.detail(r, now)) + "\" style=\"" + ROW.replace("gap:8px", "gap:6px") + inset + "\">" + dot + up + name + tail + "</div>";
     }
     CW.render = function (s, compact, error, prefs) {
         var head = "display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;", open = " ext:qtip=\"Open Container Manager\"";
@@ -241,7 +264,8 @@
         if (!s) { return "<div style=\"" + head + "cursor:default;\"></div>"; }
         var t = TONES[s.tone];
         var html = "<div style=\"" + head + "background:" + t.bg + ";color:" + t.fg + ";\">" +
-            "<span" + open + " style=\"flex:none;width:9px;height:9px;border-radius:50%;background:" + t.dot + ";\"></span><b" + open + ">" + esc(CW.headline(s)) + "</b>" + GEAR + "</div>";
+            "<span" + open + " style=\"flex:none;width:9px;height:9px;border-radius:50%;background:" + t.dot + ";\"></span><b" + open + ">" + esc(CW.headline(s)) + "</b>" +
+            (s.updates ? "<span ext:qtip=\"Image updates available in Container Manager\" style=\"flex:none;color:" + UPDATE + ";font-weight:bold;\">" + esc(CW.updateText(s)) + "</span>" : "") + GEAR + "</div>";
         if (compact) { return html; }
         var pr = CW.prefs(prefs);
         return html + "<div style=\"margin-top:6px;\">" + s.rows.map(function (r) { return rowHtml(r, pr, s.now); }).join("") + "</div>";
@@ -513,7 +537,7 @@ if (typeof Ext !== "undefined" && Ext.define) {
                 if (this.isDestroyed || !this.rendered) { return; }
                 var CW = window.ContainerWidget, tip = "Containers", dot = "";
                 if (s) {
-                    tip += " - " + CW.headline(s);
+                    tip += " - " + CW.headline(s) + (s.updates ? ", " + s.updates + (s.updates === 1 ? " image update" : " image updates") + " available" : "");
                     dot = "<span style=\"position:absolute;right:2px;bottom:3px;width:9px;height:9px;border-radius:50%;background:" + CW.TONES[s.tone].dot +
                         ";box-shadow:0 0 0 1.5px rgba(0,0,0,.4);\"></span>";
                 }

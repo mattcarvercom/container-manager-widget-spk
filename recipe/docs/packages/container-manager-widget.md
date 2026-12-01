@@ -19,6 +19,7 @@ Add it with the **+** button in the widget box.
 - **Headline:** "All 19 running", "2 containers need attention" or "17 running, 2 stopped", with a color dot.
 - **Attention first:** crashed, restarting, unhealthy, paused and stopped containers are listed before anything else.
 - **Busiest containers:** the rest of the card lists the containers using the most CPU (or memory, by name, or uptime), in either direction, with their CPU and memory.
+- **Image updates:** when Container Manager says an image has an update available, a blue arrow note ("↑ 1 update") appears beside the headline and a blue arrow marks the running containers that use it, listed ahead of the busiest. It is the same flag Container Manager's Image page shows, counted once per image, and the status color does not change. Muted and hidden containers are left out.
 - **CPU graph and watermarks:** each running container has a graph beside its CPU (the last five minutes). CPU and memory figures turn amber and then red past watermarks you set (CPU in percent of the NAS, memory in MB), and a container past red is listed and counted as "high usage" even though it runs fine.
 - **Hover a row** for its uptime. Click the card to open Container Manager.
 - **Collapsed (small) view:** the headline only. Minimized, the taskbar button carries the same color dot and tooltip.
