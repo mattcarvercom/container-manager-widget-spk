@@ -14,7 +14,7 @@ DISPLAY_NAME = Container Manager Widget
 DESCRIPTION = A widget for the DSM widget box that shows your containers at a glance: how many run, which ones need attention, and what the busiest ones use. It reads Container Manager and, like it, is for administrators.
 HOMEPAGE = https://github.com/mattcarvercom/container-manager-widget-spk
 LICENSE = MIT
-CHANGELOG = "Shows image updates reported by Container Manager (blue arrow); memory matches Container Manager."
+CHANGELOG = "Initial release."
 
 STARTABLE = no
 
