@@ -16,6 +16,8 @@ A widget for the DSM widget box (the panel on the right of the desktop) that sho
 
 Add it with the **+** button in the widget box.
 
+![Container Manager Widget card](../assets/images/container-manager-widget-card.png)
+
 - **Headline:** "All 19 running", "2 containers need attention" or "17 running, 2 stopped", with a color dot.
 - **Attention first:** crashed, restarting, unhealthy, paused and stopped containers are listed before anything else.
 - **Busiest containers:** the rest of the card lists the containers using the most CPU (or memory, by name, or uptime), in either direction, with their CPU and memory.
@@ -24,6 +26,8 @@ Add it with the **+** button in the widget box.
 - **Hover a row** for its uptime. Click the card to open Container Manager.
 - **Collapsed (small) view:** the headline only. Minimized, the taskbar button carries the same color dot and tooltip.
 - **Settings** (the gear, "Customize Widget"): sort by CPU, Memory, Name or Uptime (click the active one to flip the direction); a two-handle slider per watermark, or typed figures, with a Reset; and per container **Pin** (always listed first, up to five), **Mute** (never raises an alert and is not counted, for one you stopped on purpose, but is still listed by usage while it runs) and **Hide** (never shown or counted). Saved per DSM user.
+
+![Container Manager Widget settings](../assets/images/container-manager-widget-settings.png)
 
 ## How it works
 
