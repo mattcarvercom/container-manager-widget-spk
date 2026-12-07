@@ -263,3 +263,26 @@ test('image updates: a container whose image carries docker.io/ still matches th
   const s = CW.summarize(list, [], undefined, undefined, undefined, images);
   assert.equal(s.updates, 4, 'four images in use; alpine is not used by any container, so it is not counted');
 });
+
+test('unused images: images no container uses (by tag or image id, stopped and muted ones count as users) are counted with the most they could free', () => {
+  const { CW } = load();
+  const GB = 1e9;
+  const images = [
+    { id: 'sha256:a', repository: 'jgraph/drawio', tags: ['latest'], size: GB, virtual_size: GB },
+    { id: 'sha256:b', repository: 'grafana/grafana', tags: ['latest'], size: GB, virtual_size: GB },
+    { id: 'sha256:c', repository: 'alpine', tags: ['latest'], size: 8e6, virtual_size: 8e6 },
+    { id: 'sha256:d', repository: '127.0.0.1:5050/librarian/app', tags: ['<none>'], size: 5e8, virtual_size: 5e8 },
+    { id: 'sha256:e', repository: 'old/thing', tags: ['<none>'], size: 2e8, virtual_size: 2e8 }
+  ];
+  const cc = (name, image, ImageID, State = RUN) => ({ name, State, image, Image: image, ImageID, up_status: '' });
+  const list = [cc('draw', 'docker.io/jgraph/drawio:latest', 'sha256:a'), cc('graf', 'grafana/grafana:latest', 'sha256:b', EXIT(0)), cc('lib', 'sha256:dddd', 'sha256:d')];
+  const s = CW.summarize(list, [], { muted: ['graf'], hidden: ['lib'] }, undefined, undefined, images);
+  assert.equal(s.unused, 2, 'alpine and old/thing; drawio by tag, grafana (stopped, muted) by tag, the <none> image by id');
+  assert.equal(s.unusedBytes, 208e6);
+  assert.equal(CW.unusedText(s), '2 unused \u00b7 198 MB');
+  assert.equal(CW.unusedText(Object.assign({}, s, { unused: 0 })), '');
+  assert.match(CW.render(s, false, null, undefined), /2 unused/);
+  assert.equal(CW.render(CW.summarize(list, [], undefined, undefined, undefined, []), false, null, undefined).includes('unused'), false);
+  assert.equal(CW.summarize(list, []).unused, 0, 'no image list (the call failed), no note');
+  assert.equal(s.tone, CW.summarize(list, [], { muted: ['graf'], hidden: ['lib'] }).tone);
+});
