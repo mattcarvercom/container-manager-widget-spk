@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1-1
+
+- Package Center now shows the description in Chinese (Simplified), French, German, Italian, Japanese, Portuguese (Brazil), Russian and Spanish.
+
 ## 0.1.0-1
 
 First preview.
