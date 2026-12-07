@@ -90,9 +90,10 @@
         return r.name + (text ? " - " + text : "") + (r.pinned ? " - pinned" : "") + (r.update ? " - image update available" : "");
     };
 
-    // "repo:tag" the way Container Manager's image list writes it; a bare name is :latest, a digest is dropped
+    // "repo:tag" the way Container Manager's image list writes it; a bare name is :latest, a digest is dropped, and Docker Hub's own
+    // address (docker.io, index.docker.io, registry-1.docker.io, registry.hub.docker.com, with or without library/) is dropped because the image list leaves it off while the container list keeps it; other registries (ghcr.io, a LAN registry) are written with their host in both lists
     CW.imageKey = function (ref) {
-        ref = String(ref || "").replace(/@.*$/, "");
+        ref = String(ref || "").replace(/@.*$/, "").replace(/^(?:(?:[a-z0-9-]+\.)?docker\.io|registry\.hub\.docker\.com)\/(?:library\/)?/i, "");
         return ref && !/:[^\/]*$/.test(ref) ? ref + ":latest" : ref;
     };
     // the set of image keys Container Manager says have an update (Image list: upgradable)

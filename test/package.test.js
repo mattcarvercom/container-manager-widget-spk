@@ -252,4 +252,14 @@ test('image updates: Container Manager\'s upgradable images flag their running c
   assert.equal(CW.render(CW.summarize(list, res, undefined, undefined, undefined, []), false, null, undefined).includes('Image update available'), false);
   const muted = CW.summarize(list, res, { muted: ['draw', 'draw2', 'rd'] }, undefined, undefined, images); assert.equal(muted.updates, 0, 'muted ones are not counted');
   assert.equal(CW.imageKey('redis'), 'redis:latest'); assert.equal(CW.imageKey('ghcr.io/a/b@sha256:abc'), 'ghcr.io/a/b:latest'); assert.equal(CW.imageKey('localhost:5000/x'), 'localhost:5000/x:latest');
+  assert.equal(CW.imageKey('docker.io/jgraph/drawio:latest'), 'jgraph/drawio:latest'); assert.equal(CW.imageKey('docker.io/library/python:3.15-slim'), 'python:3.15-slim'); assert.equal(CW.imageKey('docker.io/redis'), 'redis:latest'); assert.equal(CW.imageKey('ghcr.io/a/b:1'), 'ghcr.io/a/b:1'); assert.equal(CW.imageKey('registry-1.docker.io/library/redis:8'), 'redis:8'); assert.equal(CW.imageKey('index.docker.io/x/y'), 'x/y:latest'); assert.equal(CW.imageKey('registry.hub.docker.com/x/y:2'), 'x/y:2'); assert.equal(CW.imageKey('notdocker.io/x/y:1'), 'notdocker.io/x/y:1'); assert.equal(CW.imageKey('127.0.0.1:5050/librarian/app:latest'), '127.0.0.1:5050/librarian/app:latest');
+});
+
+test('image updates: a container whose image carries docker.io/ still matches the image list, and an unused upgradable image is not counted', () => {
+  const { CW } = load();
+  const images = [{ repository: 'jgraph/drawio', tags: ['latest'], upgradable: true }, { repository: 'searxng/searxng', tags: ['latest'], upgradable: true }, { repository: 'python', tags: ['3.15-slim'], upgradable: true }, { repository: 'alpine', tags: ['latest'], upgradable: true }, { repository: 'tecnativa/docker-socket-proxy', tags: ['latest'], upgradable: true }];
+  const cc = (name, image) => ({ name, State: RUN, image, up_status: '' });
+  const list = [cc('drawio', 'docker.io/jgraph/drawio:latest'), cc('searxng', 'docker.io/searxng/searxng:latest'), cc('lib', 'docker.io/library/python:3.15-slim'), cc('lib2', 'python:3.15-slim'), cc('proxy', 'tecnativa/docker-socket-proxy:latest')];
+  const s = CW.summarize(list, [], undefined, undefined, undefined, images);
+  assert.equal(s.updates, 4, 'four images in use; alpine is not used by any container, so it is not counted');
 });

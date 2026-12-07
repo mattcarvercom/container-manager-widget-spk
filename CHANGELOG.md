@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2-1
+
+- Image updates: containers whose image is reported with Docker Hub's address (`docker.io/jgraph/drawio`) now match Container Manager's image list, which leaves it off. Before, the note could show 1 update while Container Manager's Image page showed 4 for images in use. Images no container uses are still not counted.
+
 ## 0.1.1-1
 
 - Package Center now shows the description in Chinese (Simplified), French, German, Italian, Japanese, Portuguese (Brazil), Russian and Spanish.

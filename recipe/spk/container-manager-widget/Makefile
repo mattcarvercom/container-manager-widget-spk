@@ -1,5 +1,5 @@
 SPK_NAME = container-manager-widget
-SPK_VERS = 0.1.1
+SPK_VERS = 0.1.2
 SPK_REV = 1
 SPK_ICON = src/container-manager-widget.png
 
@@ -22,7 +22,7 @@ DESCRIPTION_RUS = Виджет для панели виджетов DSM, кот�
 DESCRIPTION_SPN = Un widget para el cuadro de widgets de DSM que muestra sus contenedores de un vistazo: cuántos se están ejecutando, cuáles necesitan atención y qué consumen los más activos. Lee Container Manager y, como este, es para administradores.
 HOMEPAGE = https://github.com/mattcarvercom/container-manager-widget-spk
 LICENSE = MIT
-CHANGELOG = "Package Center now shows the description in Chinese (Simplified), French, German, Italian, Japanese, Portuguese (Brazil), Russian and Spanish."
+CHANGELOG = "The image update note now counts images that Container Manager lists without Docker Hub's address (docker.io/), so it matches the Image page."
 
 STARTABLE = no
 
