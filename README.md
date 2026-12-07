@@ -1,5 +1,7 @@
 # Container Manager Widget
 
+> **Install from the package source:** [mattcarvercom.github.io/packages](https://mattcarvercom.github.io/packages/) has the setup steps and every package, with update notices in Package Center.
+
 A widget for the DSM widget box (the panel on the right of the desktop) that shows your containers at a glance, which DSM's Container Manager does not provide.
 
 - **Headline:** "All 19 running", "2 containers need attention", or "17 running, 2 stopped", with a color dot.
