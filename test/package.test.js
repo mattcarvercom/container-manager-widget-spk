@@ -279,7 +279,7 @@ test('unused images: images no container uses (by tag or image id, stopped and m
   const s = CW.summarize(list, [], { muted: ['graf'], hidden: ['lib'] }, undefined, undefined, images);
   assert.equal(s.unused, 2, 'alpine and old/thing; drawio by tag, grafana (stopped, muted) by tag, the <none> image by id');
   assert.equal(s.unusedBytes, 208e6);
-  assert.equal(CW.unusedText(s), '2 unused \u00b7 198 MB');
+  assert.equal(CW.unusedText(s), '2 unused');
   assert.equal(CW.unusedText(Object.assign({}, s, { unused: 0 })), '');
   assert.match(CW.render(s, false, null, undefined), /2 unused/);
   assert.equal(CW.render(CW.summarize(list, [], undefined, undefined, undefined, []), false, null, undefined).includes('unused'), false);
