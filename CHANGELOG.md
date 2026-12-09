@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4-1
+
+- Unused images: the gray note now shows only the count ("3 unused") so it no longer wraps the widget header; the most they could free is in the hover text.
+
 ## 0.1.3-1
 
 - Unused images: a gray note beside the update note ("3 unused · 1.2 GB") counts the images no container uses, stopped and muted containers included, and shows the most their removal could free (images share layers, so the real figure is lower). It is only a note: the headline and status color do not change. Remove them on Container Manager's Image page.
